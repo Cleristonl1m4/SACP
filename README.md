@@ -122,4 +122,4 @@ O portal da documentação ([docs/README.md](docs/README.md)) reúne gestão, re
 
 ## Licença e responsáveis
 
-Não há licença definida: o software é de uso interno. Os responsáveis formais estão Pendentes de validação ([partes interessadas](docs/01-gestao/stakeholders-raci.md)).
+Software proprietário: todos os direitos reservados a Clériston Lima. Nenhum uso, cópia ou modificação é permitido sem autorização por escrito; veja o arquivo [LICENSE](LICENSE). Os responsáveis formais estão Pendentes de validação ([partes interessadas](docs/01-gestao/stakeholders-raci.md)).
