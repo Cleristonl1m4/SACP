@@ -1,0 +1,1030 @@
+openapi: 3.0.3
+info:
+  title: SACP API
+  version: "1.0"
+  description: |
+    API do SACP — Sistema de Autorização de Comissões por Pedido.
+    Documento: docs/04-arquitetura/openapi.yaml | Versão documental 1.0 | Status: Rascunho para validação |
+    Última revisão: 2026-12-11 | Classificação: Interno.
+
+    Extraído de server/http/routes.ts, server/http/adminRoutes.ts e server/http/middlewares.ts.
+    Descrição completa, regras e limites em docs/04-arquitetura/api.md. Exemplos fictícios.
+
+    Proteção de origem: POST e PATCH exigem o cabeçalho Origin igual a APP_ORIGIN (ou, sem ela,
+    protocolo://Host da requisição); as rotas de relatório recusam Sec-Fetch-Site: cross-site.
+    Erros seguem o schema Error. Toda resposta traz X-Request-Id.
+servers:
+  - url: /api
+    description: Mesmo domínio do frontend (em desenvolvimento, via proxy do Vite)
+tags:
+  - name: Saúde
+  - name: Sessão
+  - name: Pedidos
+  - name: Autorizações
+  - name: Relatórios
+  - name: Administração
+security:
+  - cookieAuth: []
+paths:
+  /health:
+    get:
+      tags: [Saúde]
+      summary: Estado das conexões com REPTEC e CIGAM
+      security: []
+      operationId: getHealth
+      responses:
+        "200":
+          description: Ambos os bancos disponíveis
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+              example:
+                status: ok
+                databases: { reptec: ok, cigam: ok }
+        "503":
+          description: Algum banco indisponível
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+              example:
+                status: degraded
+                databases: { reptec: ok, cigam: unavailable }
+
+  /auth/login:
+    post:
+      tags: [Sessão]
+      summary: Login com credenciais Cigam e emissão da sessão SACP
+      security: []
+      operationId: login
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+            example:
+              NomeUsuario: USUARIO.EXEMPLO
+              Senha: "<senha>"
+      responses:
+        "200":
+          description: Autenticado; cookie de sessão emitido
+          headers:
+            Set-Cookie:
+              description: "sacp_session=<payload>.<assinatura>; Path=/; HttpOnly; SameSite=Lax; Max-Age=<ttl>[; Secure]"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserEnvelope"
+              example:
+                user: { id: "1234", name: USUARIO EXEMPLO, tipoAcesso: Ambos, role: autorizador }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401":
+          description: INVALID_CREDENTIALS ou UNAUTHENTICATED (resposta Cigam sem identificação válida)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Credenciais inválidas., code: INVALID_CREDENTIALS }
+        "403":
+          description: ORIGIN_NOT_ALLOWED ou ACCESS_DENIED (sem cadastro liberado no SACP)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error: Seu usuário não tem acesso ao SACP. Procure o administrador do sistema.
+                code: ACCESS_DENIED
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/UpstreamError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /auth/me:
+    get:
+      tags: [Sessão]
+      summary: Usuário da sessão com o papel atual
+      operationId: currentUser
+      responses:
+        "200":
+          description: Sessão válida
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+              example:
+                user: { id: "1234", name: USUARIO EXEMPLO, tipoAcesso: Ambos, role: consulta }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /auth/logout:
+    post:
+      tags: [Sessão]
+      summary: Encerra a sessão (revoga o jti e limpa o cookie)
+      description: Sessão opcional; sem sessão apenas limpa o cookie.
+      security:
+        - cookieAuth: []
+        - {}
+      operationId: logout
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      responses:
+        "204":
+          description: Sessão encerrada
+          headers:
+            Set-Cookie:
+              description: "sacp_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0[; Secure]"
+              schema:
+                type: string
+        "403": { $ref: "#/components/responses/OriginNotAllowed" }
+
+  /orders:
+    get:
+      tags: [Pedidos]
+      summary: Pesquisa de pedidos com item elegível (Autorizador e Administrador)
+      description: |
+        Sem number: período escolhido (from e to juntos, até 366 dias, até 1.000 pedidos) ou,
+        sem período, a semana corrente. Com number: qualquer data, até 100 pedidos (período ignorado).
+      operationId: listOrders
+      parameters:
+        - name: number
+          in: query
+          schema: { type: string, maxLength: 20 }
+          example: "123456"
+        - name: representative
+          in: query
+          schema: { type: string, maxLength: 100 }
+        - name: client
+          in: query
+          schema: { type: string, maxLength: 100 }
+          example: Exemplo
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+          example: "2026-12-01"
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+          example: "2026-12-11"
+      responses:
+        "200":
+          description: Pedidos encontrados
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrdersOverview" }
+              example:
+                orders:
+                  - id: "123456"
+                    number: "123456"
+                    customer_code: "2001"
+                    customer: CLIENTE EXEMPLO LTDA
+                    order_date: "2026-12-10"
+                    total: 15000.5
+                    representative_code: "3001"
+                    representative_name: REPRESENTANTE EXEMPLO
+                allDates: false
+                limited: false
+                weekStart: "2026-12-07"
+                today: "2026-12-11"
+                from: "2026-12-01"
+                to: "2026-12-11"
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /orders/{id}/items:
+    get:
+      tags: [Pedidos]
+      summary: Itens elegíveis do pedido com autorizações vigentes (Autorizador e Administrador)
+      description: Lista vazia quando o pedido não existe, não tem item elegível ou está excluído (cliente 101, prefixo CT).
+      operationId: listOrderItems
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9]+$", maxLength: 20 }
+          example: "123456"
+      responses:
+        "200":
+          description: Itens elegíveis
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/OrderItem" }
+              example:
+                - order_id: "123456"
+                  line_number: "1"
+                  material_code: MAT-001
+                  description: MATERIAL EXEMPLO
+                  specification: ESP1
+                  quantity: 10
+                  unit_price: 150.25
+                  total: 1502.5
+                  representative_code: "3001"
+                  representative_name: REPRESENTANTE EXEMPLO
+                  id: "123456:1"
+                  status: ativo
+                  authorizations:
+                    - id: 00000000-0000-0000-0000-000000000001
+                      order_number: "123456"
+                      item_sequence: "1"
+                      representative_code: "3001"
+                      representative_name: REPRESENTANTE EXEMPLO
+                      authorized_percentage: 2.5
+                      responsible_user_id: "1234"
+                      responsible_name: USUARIO EXEMPLO
+                      created_at: "2026-12-10T14:30:00.000Z"
+                      order_item_id: "123456:1"
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /authorizations:
+    post:
+      tags: [Autorizações]
+      summary: Grava ou substitui comissões por item, com reautenticação da senha Cigam
+      description: |
+        Itens de um único pedido. Reautentica no Cigam (mesmo Codigo), relê o cadastro de acesso,
+        revalida a elegibilidade no CIGAM e grava em transação SERIALIZABLE no REPTEC.
+        Havendo autorização vigente e confirmReplacement diferente de true, responde 409.
+        Rate limit: 5 falhas por usuário e 30 por IP em 15 min (senha inválida e falhas UPSTREAM).
+      operationId: authorizeItems
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AuthorizationRequest" }
+            example:
+              entries:
+                - { orderNumber: "123456", lineSequence: "1", percent: 2.5 }
+                - { orderNumber: "123456", lineSequence: "2", percent: 2.5 }
+              confirmationPassword: "<senha-cigam>"
+              confirmReplacement: false
+      responses:
+        "201":
+          description: Gravado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthorizationResult" }
+              example: { created: 1, replaced: 1 }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401":
+          description: SESSION_REQUIRED, INVALID_CONFIRMATION_PASSWORD ou IDENTITY_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error: Senha Cigam inválida. A comissão não foi liberada.
+                code: INVALID_CONFIRMATION_PASSWORD
+        "403":
+          description: ORIGIN_NOT_ALLOWED, FORBIDDEN ou ACCESS_DENIED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Autorização vigente; confirme com confirmReplacement true
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReplacementConflict" }
+              example:
+                error: Este pedido já possui autorização para um ou mais itens.
+                replacements:
+                  - { orderNumber: "123456", lineSequence: "1", previousPercent: 2, requestedPercent: 2.5 }
+                code: REPLACEMENT_REQUIRED
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "502": { $ref: "#/components/responses/UpstreamError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /reports/commissions:
+    get:
+      tags: [Relatórios]
+      summary: Relatório de comissões lançadas no período (todos os perfis)
+      description: |
+        Itens com comissão vigente maior que 0%, filtrados pela data de lançamento (hora de Brasília).
+        No máximo 5.000 linhas (limited true quando há mais). Rate limit: 60 requisições por usuário
+        em 15 min, compartilhado com o XLSX. Recusa Sec-Fetch-Site cross-site.
+      operationId: getCommissionReport
+      parameters:
+        - $ref: "#/components/parameters/SecFetchSite"
+        - $ref: "#/components/parameters/ReportFrom"
+        - $ref: "#/components/parameters/ReportTo"
+        - $ref: "#/components/parameters/ReportRepresentative"
+        - $ref: "#/components/parameters/ReportClient"
+      responses:
+        "200":
+          description: Relatório
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommissionReport" }
+              example:
+                rows:
+                  - order_number: "123456"
+                    item_sequence: "1"
+                    order_date: "2026-12-10"
+                    customer_code: "2001"
+                    customer_name: CLIENTE EXEMPLO LTDA
+                    representative_code: "3001"
+                    representative_name: REPRESENTANTE EXEMPLO
+                    material_code: MAT-001
+                    specification: ESP1
+                    material_description: MATERIAL EXEMPLO
+                    quantity: 10
+                    item_total: 1502.5
+                    authorized_percentage: 2.5
+                    responsible_name: USUARIO EXEMPLO
+                    authorized_at: "2026-12-10T14:30:00.000Z"
+                limited: false
+                from: "2026-12-01"
+                to: "2026-12-11"
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "403": { $ref: "#/components/responses/OriginNotAllowed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /reports/commissions.xlsx:
+    get:
+      tags: [Relatórios]
+      summary: Relatório de comissões em XLSX (todos os perfis)
+      description: Acima de 5.000 linhas responde 400 (a planilha nunca sai incompleta).
+      operationId: exportCommissionReport
+      parameters:
+        - $ref: "#/components/parameters/SecFetchSite"
+        - $ref: "#/components/parameters/ReportFrom"
+        - $ref: "#/components/parameters/ReportTo"
+        - $ref: "#/components/parameters/ReportRepresentative"
+        - $ref: "#/components/parameters/ReportClient"
+      responses:
+        "200":
+          description: Planilha anexada
+          headers:
+            Content-Disposition:
+              description: attachment; filename="comissoes_<from>_a_<to>.xlsx"
+              schema: { type: string }
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "403": { $ref: "#/components/responses/OriginNotAllowed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /admin/users:
+    get:
+      tags: [Administração]
+      summary: Lista os usuários do SACP (Administrador)
+      operationId: listAdminUsers
+      responses:
+        "200":
+          description: Usuários
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items: { $ref: "#/components/schemas/AdminUser" }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    post:
+      tags: [Administração]
+      summary: Cadastra usuário a partir do GEUSUARI (Administrador)
+      operationId: createAdminUser
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateUserRequest" }
+            example:
+              login: USUARIO.EXEMPLO
+              name: USUARIO EXEMPLO DA SILVA
+              profile: Autorizador
+              note: Chamado 0001
+      responses:
+        "201":
+          description: Usuário cadastrado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUserEnvelope" }
+        "400":
+          description: VALIDATION_ERROR, CIGAM_USER_NOT_FOUND, INVALID_PROFILE ou INVALID_PERSON
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "403":
+          description: ORIGIN_NOT_ALLOWED, FORBIDDEN ou LEVEL_NOT_ALLOWED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: LOGIN_EXISTS, PERSON_ALREADY_IN_PROJECT, ALREADY_REGISTERED ou PERSON_CONFIRMATION_REQUIRED (com candidates)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonConflict" }
+              example:
+                candidates:
+                  - { personId: 10, name: USUARIO EXEMPLO DA SILVA, active: true, loginInProject: null, projects: [OUTRO] }
+                error: Já existe uma pessoa com esse nome. Confirme se é a mesma pessoa.
+                code: PERSON_CONFIRMATION_REQUIRED
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /admin/users/{login}:
+    patch:
+      tags: [Administração]
+      summary: Altera perfil, situação e observação de um usuário (Administrador)
+      operationId: updateAdminUser
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - name: login
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9._-]{1,100}$" }
+          example: USUARIO.EXEMPLO
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateUserRequest" }
+            example: { active: false, note: Chamado 0002 }
+      responses:
+        "200":
+          description: Usuário alterado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUserEnvelope" }
+        "400":
+          description: VALIDATION_ERROR ou INVALID_PROFILE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "403":
+          description: ORIGIN_NOT_ALLOWED, FORBIDDEN, LEVEL_NOT_ALLOWED ou SELF_CHANGE_NOT_ALLOWED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: USER_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: NO_CHANGE ou LAST_ADMIN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /admin/profiles:
+    get:
+      tags: [Administração]
+      summary: Perfis do SACP, com indicação dos que o ator pode conceder (Administrador)
+      operationId: listAdminProfiles
+      responses:
+        "200":
+          description: Perfis em ordem crescente de nível
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [profiles]
+                properties:
+                  profiles:
+                    type: array
+                    items: { $ref: "#/components/schemas/AdminProfile" }
+              example:
+                profiles:
+                  - { name: Consulta, level: 10, description: null, grantable: true }
+                  - { name: Autorizador, level: 20, description: null, grantable: true }
+                  - { name: Administrador, level: 30, description: null, grantable: true }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /admin/people:
+    get:
+      tags: [Administração]
+      summary: Busca pessoas do cadastro central por nome (Administrador)
+      description: "Rate limit: 60 requisições por ator em 15 min."
+      operationId: searchAdminPeople
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string, minLength: 3, maxLength: 200 }
+          example: Exemplo
+      responses:
+        "200":
+          description: Pessoas encontradas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [people]
+                properties:
+                  people:
+                    type: array
+                    items: { $ref: "#/components/schemas/PersonCandidate" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /admin/cigam-users:
+    get:
+      tags: [Administração]
+      summary: Busca até 20 usuários do Cigam (GEUSUARI) por login ou nome (Administrador)
+      description: "Rate limit: 60 requisições por ator em 15 min."
+      operationId: searchCigamUsers
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 60 }
+          example: exemplo
+      responses:
+        "200":
+          description: Usuários do Cigam
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items: { $ref: "#/components/schemas/CigamUserOption" }
+              example:
+                users:
+                  - { code: "55", login: USUARIO.EXEMPLO, name: USUARIO EXEMPLO, registered: false, validLogin: true }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/SessionRequired" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sacp_session
+      description: Cookie HttpOnly assinado (HMAC-SHA256) emitido por POST /auth/login.
+
+  parameters:
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      description: Deve ser igual a APP_ORIGIN (ou protocolo://Host da requisição quando APP_ORIGIN não está definida).
+      schema: { type: string }
+      example: https://sacp.exemplo.interno
+    SecFetchSite:
+      name: Sec-Fetch-Site
+      in: header
+      required: false
+      description: Enviado pelo navegador; o valor cross-site é recusado com 403 ORIGIN_NOT_ALLOWED.
+      schema: { type: string }
+    ReportFrom:
+      name: from
+      in: query
+      required: true
+      description: Data inicial do lançamento (hora de Brasília), AAAA-MM-DD.
+      schema: { type: string, format: date }
+      example: "2026-12-01"
+    ReportTo:
+      name: to
+      in: query
+      required: true
+      description: Data final do lançamento (inclusive); período de até 366 dias.
+      schema: { type: string, format: date }
+      example: "2026-12-11"
+    ReportRepresentative:
+      name: representative
+      in: query
+      required: false
+      schema: { type: string, maxLength: 100 }
+    ReportClient:
+      name: client
+      in: query
+      required: false
+      schema: { type: string, maxLength: 100 }
+
+  responses:
+    ValidationError:
+      description: VALIDATION_ERROR (entrada inválida ou JSON malformado)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: O período pode ter no máximo 366 dias., code: VALIDATION_ERROR }
+    SessionRequired:
+      description: SESSION_REQUIRED (sem sessão válida; reason ACCESS_REVOKED ou ACCESS_CHANGED quando o acesso mudou)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Autenticação necessária., code: SESSION_REQUIRED }
+    Forbidden:
+      description: FORBIDDEN (perfil insuficiente)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: O perfil Consulta tem acesso apenas ao relatório de comissões., code: FORBIDDEN }
+    OriginNotAllowed:
+      description: ORIGIN_NOT_ALLOWED
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Origem da requisição não permitida., code: ORIGIN_NOT_ALLOWED }
+    PayloadTooLarge:
+      description: PAYLOAD_TOO_LARGE (corpo acima de 64 KB)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Corpo da requisição muito grande., code: PAYLOAD_TOO_LARGE }
+    RateLimited:
+      description: RATE_LIMITED
+      headers:
+        Retry-After:
+          description: Segundos até liberar.
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Muitas tentativas. Tente novamente em alguns minutos., code: RATE_LIMITED }
+    UpstreamError:
+      description: UPSTREAM_ERROR (API de login do Cigam inacessível ou com resposta inválida)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Não foi possível conectar à API de autenticação Cigam., code: UPSTREAM_ERROR }
+    ServiceUnavailable:
+      description: SERVICE_UNAVAILABLE (login Cigam não configurado, cadastro de acesso, relatório ou GEUSUARI indisponíveis)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Cadastro de acesso indisponível. Tente novamente em instantes., code: SERVICE_UNAVAILABLE }
+    InternalError:
+      description: INTERNAL_ERROR (erro inesperado, inclusive falha de banco não traduzida)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Erro interno do servidor., code: INTERNAL_ERROR }
+
+  schemas:
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error:
+          type: string
+          description: Mensagem em português.
+        code:
+          type: string
+          description: Código estável.
+          enum:
+            - VALIDATION_ERROR
+            - CIGAM_USER_NOT_FOUND
+            - INVALID_PROFILE
+            - INVALID_PERSON
+            - SESSION_REQUIRED
+            - INVALID_CREDENTIALS
+            - UNAUTHENTICATED
+            - INVALID_CONFIRMATION_PASSWORD
+            - IDENTITY_MISMATCH
+            - ORIGIN_NOT_ALLOWED
+            - ACCESS_DENIED
+            - FORBIDDEN
+            - LEVEL_NOT_ALLOWED
+            - SELF_CHANGE_NOT_ALLOWED
+            - NOT_FOUND
+            - USER_NOT_FOUND
+            - REPLACEMENT_REQUIRED
+            - LOGIN_EXISTS
+            - PERSON_ALREADY_IN_PROJECT
+            - PERSON_CONFIRMATION_REQUIRED
+            - ALREADY_REGISTERED
+            - NO_CHANGE
+            - LAST_ADMIN
+            - PAYLOAD_TOO_LARGE
+            - RATE_LIMITED
+            - UPSTREAM_ERROR
+            - SERVICE_UNAVAILABLE
+            - INTERNAL_ERROR
+        reason:
+          type: string
+          enum: [ACCESS_REVOKED, ACCESS_CHANGED]
+          description: Só em 401 SESSION_REQUIRED por mudança no cadastro de acesso.
+
+    Health:
+      type: object
+      required: [status, databases]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        databases:
+          type: object
+          required: [reptec, cigam]
+          properties:
+            reptec: { type: string, enum: [ok, unavailable] }
+            cigam: { type: string, enum: [ok, unavailable] }
+
+    LoginRequest:
+      type: object
+      required: [NomeUsuario, Senha]
+      properties:
+        NomeUsuario:
+          type: string
+          description: Login Cigam (e-mail, isto é, valor com "@", é recusado).
+        Senha:
+          type: string
+          format: password
+
+    Role:
+      type: string
+      enum: [administrador, autorizador, consulta]
+
+    PublicUser:
+      type: object
+      required: [id, name, tipoAcesso, role]
+      properties:
+        id: { type: string, description: Codigo do usuário no Cigam. }
+        name: { type: string }
+        tipoAcesso: { type: string, description: TipoAcesso devolvido pela API de login do Cigam. }
+        role: { $ref: "#/components/schemas/Role" }
+
+    UserEnvelope:
+      type: object
+      required: [user]
+      properties:
+        user: { $ref: "#/components/schemas/PublicUser" }
+
+    Order:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: string }
+        customer_code: { type: string }
+        customer: { type: string }
+        order_date: { type: string, format: date }
+        total: { type: number }
+        representative_code: { type: string }
+        representative_name: { type: string }
+
+    OrdersOverview:
+      type: object
+      required: [orders, allDates, limited, weekStart, today, from, to]
+      properties:
+        orders:
+          type: array
+          items: { $ref: "#/components/schemas/Order" }
+        allDates: { type: boolean, description: true quando a busca foi por número (qualquer data). }
+        limited: { type: boolean, description: true quando havia mais pedidos que o limite. }
+        weekStart: { type: string, format: date }
+        today: { type: string, format: date }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+
+    ItemAuthorization:
+      type: object
+      properties:
+        id: { type: string }
+        order_number: { type: string }
+        item_sequence: { type: string }
+        representative_code: { type: string }
+        representative_name: { type: string }
+        authorized_percentage: { type: number }
+        responsible_user_id: { type: string }
+        responsible_name: { type: string }
+        created_at: { type: string, format: date-time }
+        order_item_id: { type: string }
+
+    OrderItem:
+      type: object
+      properties:
+        order_id: { type: string }
+        line_number: { type: string }
+        material_code: { type: string }
+        description: { type: string }
+        specification: { type: string, nullable: true }
+        quantity: { type: number }
+        unit_price: { type: number }
+        total: { type: number }
+        representative_code: { type: string }
+        representative_name: { type: string }
+        id: { type: string, description: "order_id:line_number" }
+        status: { type: string, enum: [ativo] }
+        authorizations:
+          type: array
+          items: { $ref: "#/components/schemas/ItemAuthorization" }
+
+    AuthorizationEntry:
+      type: object
+      required: [orderNumber, lineSequence, percent]
+      properties:
+        orderNumber: { type: string, pattern: "^[A-Za-z0-9]+$", maxLength: 20 }
+        lineSequence: { type: string, pattern: "^\\d+(\\.\\d+)?$", maxLength: 40 }
+        percent:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Comissão acordada/final, até duas casas decimais.
+
+    AuthorizationRequest:
+      type: object
+      required: [entries, confirmationPassword]
+      properties:
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 500
+          description: Itens de um único pedido, sem sequência repetida.
+          items: { $ref: "#/components/schemas/AuthorizationEntry" }
+        confirmationPassword:
+          type: string
+          format: password
+          description: Senha Cigam do usuário da sessão; não é armazenada.
+        confirmReplacement:
+          type: boolean
+          default: false
+          description: Só true autoriza substituir autorizações vigentes.
+
+    AuthorizationResult:
+      type: object
+      required: [created, replaced]
+      properties:
+        created: { type: integer }
+        replaced: { type: integer }
+
+    ReplacementConflict:
+      allOf:
+        - $ref: "#/components/schemas/Error"
+        - type: object
+          required: [replacements]
+          properties:
+            replacements:
+              type: array
+              items:
+                type: object
+                properties:
+                  orderNumber: { type: string }
+                  lineSequence: { type: string }
+                  previousPercent: { type: number }
+                  requestedPercent: { type: number }
+
+    CommissionReportRow:
+      type: object
+      properties:
+        order_number: { type: string }
+        item_sequence: { type: string }
+        order_date: { type: string, format: date }
+        customer_code: { type: string }
+        customer_name: { type: string }
+        representative_code: { type: string }
+        representative_name: { type: string }
+        material_code: { type: string }
+        specification: { type: string, nullable: true }
+        material_description: { type: string }
+        quantity: { type: number }
+        item_total: { type: number }
+        authorized_percentage: { type: number }
+        responsible_name: { type: string }
+        authorized_at: { type: string, format: date-time, description: Instante do lançamento em UTC. }
+
+    CommissionReport:
+      type: object
+      required: [rows, limited, from, to]
+      properties:
+        rows:
+          type: array
+          maxItems: 5000
+          items: { $ref: "#/components/schemas/CommissionReportRow" }
+        limited: { type: boolean }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+
+    AdminUser:
+      type: object
+      properties:
+        login: { type: string }
+        name: { type: string }
+        personId: { type: integer }
+        profile: { type: string }
+        level: { type: integer }
+        active: { type: boolean }
+        personActive: { type: boolean }
+        granted: { type: boolean, description: "Pessoa, usuário, perfil e projeto ativos." }
+        note: { type: string, nullable: true }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedBy: { type: string, nullable: true }
+        updatedAt: { type: string, format: date-time, nullable: true }
+        isSelf: { type: boolean }
+      example:
+        login: USUARIO.EXEMPLO
+        name: USUARIO EXEMPLO DA SILVA
+        personId: 10
+        profile: Autorizador
+        level: 20
+        active: true
+        personActive: true
+        granted: true
+        note: Chamado 0001
+        createdBy: ADMIN.EXEMPLO
+        createdAt: "2026-12-01T12:00:00.000Z"
+        updatedBy: null
+        updatedAt: null
+        isSelf: false
+
+    AdminUserEnvelope:
+      type: object
+      required: [user]
+      properties:
+        user: { $ref: "#/components/schemas/AdminUser" }
+
+    AdminProfile:
+      type: object
+      properties:
+        name: { type: string }
+        level: { type: integer }
+        description: { type: string, nullable: true }
+        grantable: { type: boolean }
+
+    PersonCandidate:
+      type: object
+      properties:
+        personId: { type: integer }
+        name: { type: string }
+        active: { type: boolean }
+        loginInProject: { type: string, nullable: true }
+        projects:
+          type: array
+          items: { type: string }
+
+    PersonConflict:
+      allOf:
+        - $ref: "#/components/schemas/Error"
+        - type: object
+          properties:
+            candidates:
+              type: array
+              items: { $ref: "#/components/schemas/PersonCandidate" }
+
+    CigamUserOption:
+      type: object
+      properties:
+        code: { type: string, description: Cd_usuario do Cigam. }
+        login: { type: string }
+        name: { type: string }
+        registered: { type: boolean, description: Já tem login no SACP. }
+        validLogin: { type: boolean, description: Login no padrão aceito pelo SACP. }
+
+    CreateUserRequest:
+      type: object
+      required: [login, profile]
+      properties:
+        login: { type: string, pattern: "^[A-Za-z0-9._-]{1,100}$" }
+        name:
+          type: string
+          nullable: true
+          minLength: 3
+          maxLength: 200
+          description: Obrigatório quando personId não é informado.
+        profile: { type: string, minLength: 1, maxLength: 30 }
+        personId:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 2147483647
+          description: Pessoa existente; não combinar com createNewPerson true.
+        createNewPerson: { type: boolean }
+        note: { type: string, nullable: true, maxLength: 500 }
+
+    UpdateUserRequest:
+      type: object
+      description: Informe profile ou active (ao menos um).
+      properties:
+        profile: { type: string, minLength: 1, maxLength: 30 }
+        active: { type: boolean }
+        note: { type: string, nullable: true, maxLength: 500 }
