@@ -92,6 +92,8 @@ export interface OrderFilters {
   number: string;
   representative: string;
   client: string;
+  /** Busca pelo número completo (igualdade), sem trecho: usada para o Autorizador (RN-028). */
+  exactNumber?: boolean;
   /** Período escolhido (AAAA-MM-DD, já validado); ausente = semana atual. Ignorado na busca por número. */
   period?: { from: string; to: string };
 }
