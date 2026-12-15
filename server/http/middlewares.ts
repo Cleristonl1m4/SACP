@@ -3,7 +3,7 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { ACCESS_DENIED_MESSAGE, type RoleChecker } from '../application/access.js';
 import { AppError } from '../application/errors.js';
 import type { SessionManager } from '../application/ports.js';
-import { canAuthorize } from '../domain/roles.js';
+import { canAuthorize, canViewReport } from '../domain/roles.js';
 import './types.js';
 
 /** Tolerância de relógio entre a aplicação e o banco ao comparar a emissão da sessão com a mudança de acesso. */
@@ -68,6 +68,16 @@ export function authorizer(req: Request, res: Response, next: NextFunction) {
 export function orderReader(req: Request, res: Response, next: NextFunction) {
   if (!canAuthorize(req.user?.role)) {
     return void res.status(403).json({ error: 'O perfil Consulta tem acesso apenas ao relatório de comissões.', code: 'FORBIDDEN' });
+  }
+  next();
+}
+
+export const REPORT_FORBIDDEN_MESSAGE = 'O perfil Autorizador não tem acesso ao relatório de comissões.';
+
+/** Relatório de comissões (tela e XLSX): Administrador e Consulta; o Autorizador recebe 403. */
+export function reportReader(req: Request, res: Response, next: NextFunction) {
+  if (!canViewReport(req.user?.role)) {
+    return void res.status(403).json({ error: REPORT_FORBIDDEN_MESSAGE, code: 'FORBIDDEN' });
   }
   next();
 }
