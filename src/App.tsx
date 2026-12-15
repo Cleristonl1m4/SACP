@@ -10,7 +10,7 @@ import UsersScreen from '@/screens/UsersScreen';
 import { Button, LoadingState, cx } from '@/components/ui';
 import type { Order } from '@/lib/types';
 import { initials } from '@/lib/format';
-import { canAuthorize, canManageUsers, canSearchOrders, roleLabel } from '@/lib/roles';
+import { canAuthorize, canBrowseOrders, canManageUsers, canSearchOrders, canViewReport, roleLabel } from '@/lib/roles';
 
 type View = 'orders' | 'report' | 'users';
 
@@ -44,10 +44,15 @@ function AppShell() {
 
   const ordersAllowed = canSearchOrders(user.role);
   const usersAllowed = canManageUsers(user.role);
-  // O perfil Consulta só tem o relatório de comissões; os demais navegam pelas abas.
-  const current: View = !ordersAllowed ? 'report' : view === 'users' && !usersAllowed ? 'orders' : view;
+  const reportAllowed = canViewReport(user.role);
+  // Consulta só tem o relatório; o Autorizador só a pesquisa de pedidos; o Administrador navega pelas abas.
+  const current: View = !ordersAllowed
+    ? 'report'
+    : (view === 'users' && !usersAllowed) || (view === 'report' && !reportAllowed)
+      ? 'orders'
+      : view;
   const tabs = NAV_ITEMS.filter((item) =>
-    item.view === 'orders' ? ordersAllowed : item.view === 'users' ? usersAllowed : true,
+    item.view === 'orders' ? ordersAllowed : item.view === 'users' ? usersAllowed : reportAllowed,
   );
   const showTabs = tabs.length > 1;
   // No detalhe do pedido a barra de ação fica no rodapé: a navegação inferior some (há o "voltar").
@@ -151,8 +156,8 @@ function AppShell() {
         ) : null}
         {/* A pesquisa fica montada (só escondida) para manter filtros, página e resultado ao voltar. */}
         {ordersAllowed && (
-          <div key={user.id} hidden={current !== 'orders' || !!selectedOrder}>
-            <OrderSearchScreen onOrderSelected={setSelectedOrder} />
+          <div key={`${user.id}:${user.role}`} hidden={current !== 'orders' || !!selectedOrder}>
+            <OrderSearchScreen onOrderSelected={setSelectedOrder} numberOnly={!canBrowseOrders(user.role)} />
           </div>
         )}
       </main>
