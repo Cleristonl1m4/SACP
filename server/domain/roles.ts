@@ -18,6 +18,22 @@ export function canAuthorize(role: Role | undefined): boolean {
   return role === 'autorizador' || role === 'administrador';
 }
 
+/**
+ * Quem vê a lista de pedidos (semana atual ou período) e usa os filtros de representante,
+ * cliente e período. O Autorizador só pesquisa pelo número completo do pedido.
+ */
+export function canBrowseOrders(role: Role | undefined): boolean {
+  return role === 'administrador';
+}
+
+/**
+ * Quem usa o relatório de comissões (tela e XLSX): Administrador e Consulta.
+ * O Autorizador não tem acesso ao relatório.
+ */
+export function canViewReport(role: Role | undefined): boolean {
+  return role === 'administrador' || role === 'consulta';
+}
+
 /** Chave de busca no cadastro: o login Cigam, sem espaços nas pontas e em maiúsculas. */
 export function accessLoginKey(login: string): string {
   return login.trim().toUpperCase();
