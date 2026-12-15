@@ -9,6 +9,8 @@ import { Alert, Button, Card, EmptyState, Field, LoadingState, Pagination } from
 
 interface Props {
   onOrderSelected: (order: Order) => void;
+  /** Perfil Autorizador: só a busca pelo número completo; sem lista da semana e sem os outros filtros. */
+  numberOnly?: boolean;
 }
 
 /** Pedidos por página: 10 = 5 linhas no grid de 2 colunas. */
@@ -22,11 +24,11 @@ const emptyFilters: OrderFilters = {
   to: '',
 };
 
-export default function OrderSearchScreen({ onOrderSelected }: Props) {
+export default function OrderSearchScreen({ onOrderSelected, numberOnly = false }: Props) {
   const [filters, setFilters] = useState<OrderFilters>(emptyFilters);
   const [lastFilters, setLastFilters] = useState<OrderFilters>(emptyFilters);
   const [dashboard, setDashboard] = useState<OrdersDashboard | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!numberOnly);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [formError, setFormError] = useState<string | null>(null);
@@ -63,13 +65,15 @@ export default function OrderSearchScreen({ onOrderSelected }: Props) {
   }, []);
 
   useEffect(() => {
-    void loadOrders(emptyFilters);
-  }, [loadOrders]);
+    // O Autorizador não vê a lista da semana: nada é carregado antes da busca por número.
+    if (!numberOnly) void loadOrders(emptyFilters);
+  }, [loadOrders, numberOnly]);
 
   function handleSearch(event: FormEvent) {
     event.preventDefault();
     if (loading) return;
-    const problem = filters.number.trim() ? null : periodError(filters);
+    let problem: string | null = null;
+    if (!filters.number.trim()) problem = numberOnly ? 'Informe o número do pedido.' : periodError(filters);
     setFormError(problem);
     if (problem) return;
     void loadOrders(filters);
@@ -79,6 +83,13 @@ export default function OrderSearchScreen({ onOrderSelected }: Props) {
     if (loading) return;
     setFormError(null);
     setFilters(emptyFilters);
+    if (numberOnly) {
+      requestId.current++;
+      setDashboard(null);
+      setError(null);
+      setPage(1);
+      return;
+    }
     void loadOrders(emptyFilters);
   }
 
@@ -115,7 +126,7 @@ export default function OrderSearchScreen({ onOrderSelected }: Props) {
         <div className="min-w-0">
           <h1 className="text-xl font-bold leading-tight sm:text-2xl">Pesquisa de Pedidos</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Consulte pedidos por número, representante ou cliente.
+            {numberOnly ? 'Consulte um pedido pelo número completo.' : 'Consulte pedidos por número, representante ou cliente.'}
             {dashboard && !dashboard.allDates && (
               <> Período: {formatDate(dashboard.from)} a {formatDate(dashboard.to)}.</>
             )}
@@ -125,39 +136,8 @@ export default function OrderSearchScreen({ onOrderSelected }: Props) {
 
       <Card className="mt-5">
         <form onSubmit={handleSearch} aria-label="Filtrar pedidos" aria-busy={loading} noValidate>
-          <div className="xl:flex xl:items-start xl:gap-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(0,1fr))] xl:flex-1">
-              <fieldset className="min-w-0 sm:col-span-2 lg:col-span-1" disabled={byNumber}>
-                <legend className="mb-1 flex items-center gap-1.5 text-sm font-medium text-ink">
-                  <Calendar className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden />
-                  Período
-                </legend>
-                <div className="grid grid-cols-2 gap-2">
-                  <Field
-                    label="De"
-                    id="filter-from"
-                    type="date"
-                    value={filters.from}
-                    max={filters.to || undefined}
-                    onChange={(event) => updateFilter('from', event.target.value)}
-                    wrapperClassName="min-w-0 [&_label]:sr-only"
-                    className="px-2.5 !text-base sm:!text-sm"
-                  />
-                  <Field
-                    label="Até"
-                    id="filter-to"
-                    type="date"
-                    value={filters.to}
-                    min={filters.from || undefined}
-                    onChange={(event) => updateFilter('to', event.target.value)}
-                    wrapperClassName="min-w-0 [&_label]:sr-only"
-                    className="px-2.5 !text-base sm:!text-sm"
-                  />
-                </div>
-                {byNumber && (
-                  <p className="mt-1 text-xs text-ink-muted">Com número, a busca vale para qualquer data.</p>
-                )}
-              </fieldset>
+          {numberOnly ? (
+            <div className="sm:flex sm:items-end sm:gap-3">
               <Field
                 label="Pedido"
                 labelIcon={<Hash className="h-4 w-4" />}
@@ -167,38 +147,96 @@ export default function OrderSearchScreen({ onOrderSelected }: Props) {
                 value={filters.number}
                 onChange={(event) => updateFilter('number', event.target.value)}
                 placeholder="Número do pedido"
+                wrapperClassName="sm:flex-1"
+                className="!text-base sm:!text-sm"
               />
-              <Field
-                label="Representante"
-                labelIcon={<User className="h-4 w-4" />}
-                id="filter-representative"
-                type="text"
-                value={filters.representative}
-                onChange={(event) => updateFilter('representative', event.target.value)}
-                placeholder="Código ou nome"
-              />
-              <Field
-                label="Cliente"
-                labelIcon={<Users className="h-4 w-4" />}
-                id="filter-client"
-                type="text"
-                value={filters.client}
-                onChange={(event) => updateFilter('client', event.target.value)}
-                placeholder="Código ou nome"
-                wrapperClassName="sm:col-span-2 lg:col-span-1"
-              />
+              <div className="mt-4 flex gap-2 sm:mt-0 sm:shrink-0">
+                <Button type="submit" loading={loading} className="flex-1 sm:flex-none sm:px-8">
+                  {!loading && <Search className="h-4 w-4" aria-hidden />}
+                  {loading ? 'Buscando…' : 'Buscar'}
+                </Button>
+                <Button variant="secondary" onClick={clearFilters} disabled={loading}>
+                  <Eraser className="h-4 w-4" aria-hidden />
+                  Limpar
+                </Button>
+              </div>
             </div>
-            <div className="mt-4 flex gap-2 sm:justify-end xl:mt-6 xl:shrink-0">
-              <Button type="submit" loading={loading} className="flex-1 sm:flex-none sm:px-8">
-                {!loading && <Search className="h-4 w-4" aria-hidden />}
-                {loading ? 'Buscando…' : 'Buscar'}
-              </Button>
-              <Button variant="secondary" onClick={clearFilters} disabled={loading}>
-                <Eraser className="h-4 w-4" aria-hidden />
-                Limpar
-              </Button>
+          ) : (
+            <div className="xl:flex xl:items-start xl:gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(0,1fr))] xl:flex-1">
+                <fieldset className="min-w-0 sm:col-span-2 lg:col-span-1" disabled={byNumber}>
+                  <legend className="mb-1 flex items-center gap-1.5 text-sm font-medium text-ink">
+                    <Calendar className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden />
+                    Período
+                  </legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field
+                      label="De"
+                      id="filter-from"
+                      type="date"
+                      value={filters.from}
+                      max={filters.to || undefined}
+                      onChange={(event) => updateFilter('from', event.target.value)}
+                      wrapperClassName="min-w-0 [&_label]:sr-only"
+                      className="px-2.5 !text-base sm:!text-sm"
+                    />
+                    <Field
+                      label="Até"
+                      id="filter-to"
+                      type="date"
+                      value={filters.to}
+                      min={filters.from || undefined}
+                      onChange={(event) => updateFilter('to', event.target.value)}
+                      wrapperClassName="min-w-0 [&_label]:sr-only"
+                      className="px-2.5 !text-base sm:!text-sm"
+                    />
+                  </div>
+                  {byNumber && (
+                    <p className="mt-1 text-xs text-ink-muted">Com número, a busca vale para qualquer data.</p>
+                  )}
+                </fieldset>
+                <Field
+                  label="Pedido"
+                  labelIcon={<Hash className="h-4 w-4" />}
+                  id="filter-order"
+                  type="text"
+                  inputMode="numeric"
+                  value={filters.number}
+                  onChange={(event) => updateFilter('number', event.target.value)}
+                  placeholder="Número do pedido"
+                />
+                <Field
+                  label="Representante"
+                  labelIcon={<User className="h-4 w-4" />}
+                  id="filter-representative"
+                  type="text"
+                  value={filters.representative}
+                  onChange={(event) => updateFilter('representative', event.target.value)}
+                  placeholder="Código ou nome"
+                />
+                <Field
+                  label="Cliente"
+                  labelIcon={<Users className="h-4 w-4" />}
+                  id="filter-client"
+                  type="text"
+                  value={filters.client}
+                  onChange={(event) => updateFilter('client', event.target.value)}
+                  placeholder="Código ou nome"
+                  wrapperClassName="sm:col-span-2 lg:col-span-1"
+                />
+              </div>
+              <div className="mt-4 flex gap-2 sm:justify-end xl:mt-6 xl:shrink-0">
+                <Button type="submit" loading={loading} className="flex-1 sm:flex-none sm:px-8">
+                  {!loading && <Search className="h-4 w-4" aria-hidden />}
+                  {loading ? 'Buscando…' : 'Buscar'}
+                </Button>
+                <Button variant="secondary" onClick={clearFilters} disabled={loading}>
+                  <Eraser className="h-4 w-4" aria-hidden />
+                  Limpar
+                </Button>
+              </div>
             </div>
-          </div>
+          )}
           {formError && (
             <Alert variant="danger" className="mt-3">
               {formError}
@@ -222,6 +260,14 @@ export default function OrderSearchScreen({ onOrderSelected }: Props) {
         )}
 
         {loading && <LoadingState label="Carregando pedidos…" />}
+
+        {numberOnly && !loading && !error && !dashboard && (
+          <EmptyState
+            icon={<Search className="h-9 w-9" />}
+            title="Pesquise um pedido"
+            description="Digite o número completo do pedido e toque em Buscar."
+          />
+        )}
 
         {!loading && !error && dashboard && (
           <section aria-labelledby="orders-title">
@@ -252,7 +298,7 @@ export default function OrderSearchScreen({ onOrderSelected }: Props) {
               <EmptyState
                 icon={<PackageSearch className="h-9 w-9" />}
                 title="Nenhum pedido encontrado"
-                description="Verifique os filtros ou tente novamente depois."
+                description={numberOnly ? 'Confira se digitou o número completo do pedido.' : 'Verifique os filtros ou tente novamente depois.'}
                 action={
                   <Button variant="secondary" onClick={clearFilters} disabled={loading}>
                     Limpar filtros
