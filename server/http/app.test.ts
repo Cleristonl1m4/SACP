@@ -9,7 +9,7 @@ import { adminUser, authorizerUser, eligibleItem, fakeAccessAdminRepo, fakeCigam
 
 const ORIGIN = 'http://localhost:5173';
 
-function setup(options: { existing?: Record<string, number>; access?: Parameters<typeof fakeAccessRepo>[0]; adminUsers?: FakeAdminUserSeed[]; people?: FakeAdminPersonSeed[]; logger?: Logger; cigamUsers?: Parameters<typeof fakeCigamUserDirectory>[0] } = {}) {
+function setup(options: { existing?: Record<string, number>; access?: Parameters<typeof fakeAccessRepo>[0]; adminUsers?: FakeAdminUserSeed[]; people?: FakeAdminPersonSeed[]; logger?: Logger; cigamUsers?: Parameters<typeof fakeCigamUserDirectory>[0]; followup?: { publicBaseUrl: string } } = {}) {
   const access = fakeAccessRepo(options.access && { ...options.access });
   const cigamUsers = fakeCigamUserDirectory(options.cigamUsers ?? [
     'carla', 'ana', 'bob', 'novo.user', 'outro', 'msouza', 'msouza2',
@@ -33,6 +33,7 @@ function setup(options: { existing?: Record<string, number>; access?: Parameters
     logger: options.logger ?? silentLogger,
     healthCheck: async () => ({ reptec: 'ok', cigam: 'ok' }),
     appOrigin: ORIGIN,
+    followup: options.followup,
     rateLimitCleanupMs: 0,
     accessCacheMs: 0,
   });
@@ -88,16 +89,16 @@ describe('http', () => {
   it('acesso revogado durante a sessão -> 401 SESSION_REQUIRED e cookie limpo', async () => {
     const { app, access } = setup();
     const { cookie } = await loginAs(app);
-    expect((await request(app).get('/api/orders').set('Cookie', cookie)).status).toBe(200);
+    expect((await request(app).get('/api/orders?number=100').set('Cookie', cookie)).status).toBe(200);
     access.records.ANA = { profile: 'Autorizador', granted: false };
-    const res = await request(app).get('/api/orders').set('Cookie', cookie);
+    const res = await request(app).get('/api/orders?number=100').set('Cookie', cookie);
     expect(res.status).toBe(401);
     expect(res.body.code).toBe('SESSION_REQUIRED');
     expect(res.body.reason).toBe('ACCESS_REVOKED');
     expect(res.headers['set-cookie'][0]).toMatch(/sacp_session=;/);
     // A sessão foi revogada: devolver o acesso não reaproveita o cookie antigo.
     access.records.ANA = { profile: 'Autorizador', granted: true };
-    expect((await request(app).get('/api/orders').set('Cookie', cookie)).status).toBe(401);
+    expect((await request(app).get('/api/orders?number=100').set('Cookie', cookie)).status).toBe(401);
   });
 
   it('perfil rebaixado durante a sessão vale na hora: /auth/me e gravação usam o papel atual', async () => {
@@ -122,7 +123,7 @@ describe('http', () => {
     const { app, access } = setup();
     const { cookie } = await loginAs(app);
     access.findByLogin = async () => { throw new AppError('UNAVAILABLE', 'Cadastro de acesso indisponível.'); };
-    expect((await request(app).get('/api/orders').set('Cookie', cookie)).status).toBe(503);
+    expect((await request(app).get('/api/orders?number=100').set('Cookie', cookie)).status).toBe(503);
   });
 
   it('senha certa sem acesso ao SACP: 30 tentativas por IP+usuário -> 429, sem travar outro usuário do mesmo IP', async () => {
@@ -154,9 +155,9 @@ describe('http', () => {
     expect(res.body.code).toBe('SESSION_REQUIRED');
   });
 
-  it('/api/orders autenticado -> 200', async () => {
-    const { app } = setup();
-    const { cookie } = await loginAs(app);
+  it('/api/orders autenticado (Administrador) -> 200', async () => {
+    const { app } = setup({ access: { ANA: { profile: 'Autorizador', granted: true }, CARLA: { profile: 'Administrador', granted: true } } });
+    const { cookie } = await loginAs(app, 'carla');
     const res = await request(app).get('/api/orders').set('Cookie', cookie);
     expect(res.status).toBe(200);
     expect(res.body.weekStart).toBe('2026-01-05');
@@ -167,8 +168,8 @@ describe('http', () => {
   });
 
   it('/api/orders com período: aplica o período validado; inválido ou incompleto -> 400', async () => {
-    const { app } = setup();
-    const { cookie } = await loginAs(app);
+    const { app } = setup({ access: { ANA: { profile: 'Autorizador', granted: true }, CARLA: { profile: 'Administrador', granted: true } } });
+    const { cookie } = await loginAs(app, 'carla');
     const ok = await request(app).get('/api/orders').query({ from: '2026-11-01', to: '2026-11-30' }).set('Cookie', cookie);
     expect(ok.status).toBe(200);
     expect(ok.body).toMatchObject({ from: '2026-11-01', to: '2026-11-30', allDates: false });
@@ -183,6 +184,20 @@ describe('http', () => {
     expect(byNumber.body.allDates).toBe(true);
     // Datas fora da faixa aceita.
     expect((await request(app).get('/api/orders').query({ from: '9999-12-31', to: '9999-12-31' }).set('Cookie', cookie)).status).toBe(400);
+  });
+
+  it('Autorizador: só busca por número; sem número (lista da semana ou período) -> 400', async () => {
+    const { app } = setup();
+    const { cookie } = await loginAs(app);
+    for (const query of [{}, { from: '2026-11-01', to: '2026-11-30' }, { representative: 'joao' }, { client: 'acme' }]) {
+      const res = await request(app).get('/api/orders').query(query).set('Cookie', cookie);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'Informe o número do pedido.', code: 'VALIDATION_ERROR' });
+    }
+    const byNumber = await request(app).get('/api/orders').query({ number: '3474' }).set('Cookie', cookie);
+    expect(byNumber.status).toBe(200);
+    expect(byNumber.body.allDates).toBe(true);
+    expect((await request(app).get('/api/orders/100/items').set('Cookie', cookie)).status).toBe(200);
   });
 
   it('perfil Consulta não acessa pedidos nem itens (403), só o relatório', async () => {
@@ -200,16 +215,19 @@ describe('http', () => {
     expect(report.body.limited).toBe(false);
   });
 
-  it('Autorizador e Administrador também acessam o relatório; outro site é recusado', async () => {
+  it('Administrador também acessa o relatório; Autorizador não (403); outro site é recusado', async () => {
     const { app } = setup({ access: {
       CARLA: { profile: 'Administrador', granted: true },
       ANA: { profile: 'Autorizador', granted: true },
       BOB: { profile: 'Consulta', granted: true },
     } });
-    for (const login of ['ana', 'carla']) {
-      const { cookie } = await loginAs(app, login);
-      const res = await request(app).get('/api/reports/commissions').query({ from: '2026-12-01', to: '2026-12-11' }).set('Cookie', cookie);
-      expect(res.status).toBe(200);
+    const admin = await loginAs(app, 'carla');
+    expect((await request(app).get('/api/reports/commissions').query({ from: '2026-12-01', to: '2026-12-11' }).set('Cookie', admin.cookie)).status).toBe(200);
+    const authorizer = await loginAs(app, 'ana');
+    for (const path of ['/api/reports/commissions', '/api/reports/commissions.xlsx']) {
+      const res = await request(app).get(path).query({ from: '2026-12-01', to: '2026-12-11' }).set('Cookie', authorizer.cookie);
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual({ error: 'O perfil Autorizador não tem acesso ao relatório de comissões.', code: 'FORBIDDEN' });
     }
     const { cookie } = await loginAs(app, 'bob');
     const cross = await request(app).get('/api/reports/commissions.xlsx').query({ from: '2026-12-01', to: '2026-12-11' })
@@ -582,13 +600,13 @@ describe('http /api/admin', () => {
     const { app } = setup({ access: adminAccess });
     const admin = await loginAs(app, 'carla');
     const ana = await loginAs(app, 'ana');
-    expect((await request(app).get('/api/orders').set('Cookie', ana.cookie)).status).toBe(200);
+    expect((await request(app).get('/api/orders?number=100').set('Cookie', ana.cookie)).status).toBe(200);
 
     expect((await patch(app, admin.cookie, 'ANA', { profile: 'Consulta' })).status).toBe(200);
     expect((await request(app).get('/api/auth/me').set('Cookie', ana.cookie)).body.user.role).toBe('consulta');
 
     expect((await patch(app, admin.cookie, 'ANA', { active: false })).status).toBe(200);
-    const revoked = await request(app).get('/api/orders').set('Cookie', ana.cookie);
+    const revoked = await request(app).get('/api/orders?number=100').set('Cookie', ana.cookie);
     expect(revoked.status).toBe(401);
     expect(revoked.body.reason).toBe('ACCESS_REVOKED');
   });
@@ -757,26 +775,100 @@ describe('http sessão x mudança de acesso', () => {
 
   it('acesso alterado depois da emissão (além da tolerância de 30 s) -> 401 ACCESS_CHANGED e cookie limpo', async () => {
     const { app, cookie, access } = build(T0 + 31_000);
-    const res = await request(app).get('/api/orders').set('Cookie', cookie);
+    const res = await request(app).get('/api/orders?number=100').set('Cookie', cookie);
     expect(res.status).toBe(401);
     expect(res.body).toEqual({ error: 'Seu acesso ao SACP foi alterado. Entre novamente.', code: 'SESSION_REQUIRED', reason: 'ACCESS_CHANGED' });
     expect(res.headers['set-cookie'][0]).toMatch(/sacp_session=;/);
     // A sessão foi revogada: nem desfazer o marco a ressuscita.
     access.records.ANA = { profile: 'Autorizador', granted: true, changedAt: null };
-    expect((await request(app).get('/api/orders').set('Cookie', cookie)).status).toBe(401);
+    expect((await request(app).get('/api/orders?number=100').set('Cookie', cookie)).status).toBe(401);
   });
 
   it('desativar e reativar o usuário invalida a sessão antiga', async () => {
     const { app, cookie, access } = build(null);
-    expect((await request(app).get('/api/orders').set('Cookie', cookie)).status).toBe(200);
+    expect((await request(app).get('/api/orders?number=100').set('Cookie', cookie)).status).toBe(200);
     access.records.ANA = { profile: 'Autorizador', granted: true, changedAt: T0 + 3_600_000 };
-    expect((await request(app).get('/api/orders').set('Cookie', cookie)).body.reason).toBe('ACCESS_CHANGED');
+    expect((await request(app).get('/api/orders?number=100').set('Cookie', cookie)).body.reason).toBe('ACCESS_CHANGED');
   });
 
   it('marco anterior à sessão ou dentro da tolerância -> 200', async () => {
     for (const changedAt of [T0 - 3_600_000, T0, T0 + 30_000, null]) {
       const { app, cookie } = build(changedAt);
-      expect((await request(app).get('/api/orders').set('Cookie', cookie)).status).toBe(200);
+      expect((await request(app).get('/api/orders?number=100').set('Cookie', cookie)).status).toBe(200);
     }
+  });
+
+  describe('link público da linha autorizada (sem login)', () => {
+    async function authorizeWithLink(logger: Logger = silentLogger) {
+      const ctx = setup({ followup: { publicBaseUrl: 'https://sacp.example' }, logger });
+      const { cookie } = await loginAs(ctx.app);
+      await request(ctx.app).post('/api/authorizations').set('Origin', ORIGIN).set('Cookie', cookie).send(payload()).expect(201);
+      const token = ctx.reptec.events[0].event.link.split('#')[1];
+      return { ...ctx, token };
+    }
+
+    it('token válido mostra só a linha, sem sessão, com cabeçalhos de não indexar e não guardar', async () => {
+      const { app, token } = await authorizeWithLink();
+      const res = await request(app).post('/api/public/commission-view').send({ token }).expect(200);
+      expect(res.body).toMatchObject({ orderNumber: '100', itemSequence: '1', percent: 2.5, previousPercent: null, responsibleName: 'Ana' });
+      expect(res.body).not.toHaveProperty('responsibleUserId');
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.headers['x-robots-tag']).toBe('noindex, nofollow');
+      expect(res.headers['referrer-policy']).toBe('no-referrer');
+    });
+
+    it('token malformado, inexistente ou revogado -> mesmo 404 genérico', async () => {
+      const { app, reptec, token } = await authorizeWithLink();
+      const other = 'A'.repeat(43);
+      for (const body of [{}, { token: 'curto' }, { token: other }, { token: 123 }]) {
+        const res = await request(app).post('/api/public/commission-view').send(body).expect(404);
+        expect(res.body).toEqual({ error: 'Link inválido ou indisponível.', code: 'NOT_FOUND' });
+      }
+      reptec.events[0].revoked = true;
+      await request(app).post('/api/public/commission-view').send({ token }).expect(404);
+    });
+
+    it('acompanhamento desligado: rota responde o mesmo 404 sem consultar o banco', async () => {
+      const { app, reptec } = setup();
+      let lookups = 0;
+      reptec.findPublicView = async () => { lookups += 1; return null; };
+      const res = await request(app).post('/api/public/commission-view').send({ token: 'A'.repeat(43) }).expect(404);
+      expect(res.body.code).toBe('NOT_FOUND');
+      expect(lookups).toBe(0);
+    });
+
+    it('link de comissão substituída informa quando foi substituída', async () => {
+      const { app, reptec, token } = await authorizeWithLink();
+      const { cookie } = await loginAs(app);
+      await request(app).post('/api/authorizations').set('Origin', ORIGIN).set('Cookie', cookie)
+        .send(payload({ confirmReplacement: true, entries: [{ orderNumber: '100', lineSequence: '1', percent: 3 }] })).expect(201);
+      const old = await request(app).post('/api/public/commission-view').send({ token }).expect(200);
+      expect(old.body.supersededAt).toBe(reptec.events[1].snapshot.confirmedAt.toISOString());
+      const latest = reptec.events[1].event.link.split('#')[1];
+      const current = await request(app).post('/api/public/commission-view').send({ token: latest }).expect(200);
+      expect(current.body).toMatchObject({ percent: 3, previousPercent: 2.5, supersededAt: null });
+    });
+
+    it('tokens inválidos de um IP não bloqueiam antes de 30; depois disso, 429', async () => {
+      const { app, token } = await authorizeWithLink();
+      for (let i = 0; i < 29; i += 1) await request(app).post('/api/public/commission-view').send({ token: 'B'.repeat(43) }).expect(404);
+      for (let i = 0; i < 5; i += 1) await request(app).post('/api/public/commission-view').send({ token }).expect(200);
+      await request(app).post('/api/public/commission-view').send({ token: 'B'.repeat(43) }).expect(404);
+      await request(app).post('/api/public/commission-view').send({ token }).expect(429);
+    });
+
+    it('limite por IP (429) e o token nunca vai para o log', async () => {
+      const lines: string[] = [];
+      const logger: Logger = {
+        info: (event, fields) => lines.push(JSON.stringify({ event, ...fields })),
+        warn: (event, fields) => lines.push(JSON.stringify({ event, ...fields })),
+        error: (event, fields) => lines.push(JSON.stringify({ event, ...fields })),
+      };
+      const { app, token } = await authorizeWithLink(logger);
+      for (let i = 0; i < 60; i += 1) await request(app).post('/api/public/commission-view').send({ token: i % 2 ? token : 'B'.repeat(43) });
+      const res = await request(app).post('/api/public/commission-view').send({ token }).expect(429);
+      expect(res.headers['retry-after']).toBeDefined();
+      expect(lines.join('\n')).not.toContain(token);
+    });
   });
 });
