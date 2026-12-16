@@ -1,7 +1,9 @@
 import { AppError } from '../application/errors.js';
+import type { AuthorizationSnapshot } from '../domain/followup.js';
 import type {
   AccessAdminRepository,
   AccessRepository,
+  AuthorizationEventWrite,
   AuthorizationTx,
   AuthorizationWrite,
   CigamAuthClient,
@@ -155,12 +157,23 @@ export function fakeReptecRepo(initial: Record<string, number> = {}, reportRows:
     commits: number;
     reportRows: CommissionReportRow[];
     reportCalls: { filters: CommissionReportFilters; take: number }[];
+    /** Histórico gravado por recordEvent (com o hash do token e o link da fila). */
+    events: { event: AuthorizationEventWrite; snapshot: AuthorizationSnapshot; revoked: boolean }[];
   } = {
     store,
     rollbacks: 0,
     commits: 0,
     reportRows,
     reportCalls: [],
+    events: [],
+    async findPublicView(tokenHash) {
+      const index = repo.events.findIndex((entry) => !entry.revoked && entry.event.tokenHash.equals(tokenHash));
+      if (index < 0) return null;
+      const { snapshot } = repo.events[index];
+      const next = repo.events.slice(index + 1)
+        .find((e) => e.snapshot.orderNumber === snapshot.orderNumber && e.snapshot.itemSequence === snapshot.itemSequence);
+      return { snapshot, supersededAt: next ? next.snapshot.confirmedAt : null };
+    },
     async listAuthorizations() {
       return [] as AuthorizationRow[];
     },
@@ -175,12 +188,39 @@ export function fakeReptecRepo(initial: Record<string, number> = {}, reportRows:
     },
     async transaction(work) {
       const snapshot = new Map(store);
+      const eventCount = repo.events.length;
       const tx: AuthorizationTx = {
         async findExisting(_order, sequences) {
           return new Map(sequences.filter((s) => store.has(s)).map((s) => [s, store.get(s) as number]));
         },
         async save(write: AuthorizationWrite) {
           store.set(write.item.item_sequence, write.percent);
+        },
+        async recordEvent(event) {
+          const { item } = event.write;
+          repo.events.push({
+            event,
+            revoked: false,
+            snapshot: {
+              orderNumber: item.order_number,
+              itemSequence: item.item_sequence,
+              orderDate: item.order_date,
+              customerCode: item.customer_code,
+              customerName: item.customer_name,
+              representativeCode: item.representative_code,
+              representativeName: item.representative_name,
+              materialCode: item.material_code,
+              specification: item.specification,
+              materialDescription: item.material_description,
+              quantity: item.quantity,
+              itemTotal: item.item_total,
+              percent: event.write.percent,
+              previousPercent: event.previousPercent,
+              responsibleUserId: event.write.userId,
+              responsibleName: event.write.userName,
+              confirmedAt: new Date(Date.UTC(2026, 11, 14, 15, 18, 12) + repo.events.length * 60_000),
+            },
+          });
         },
       };
       try {
@@ -190,6 +230,7 @@ export function fakeReptecRepo(initial: Record<string, number> = {}, reportRows:
       } catch (error) {
         store.clear();
         snapshot.forEach((v, k) => store.set(k, v));
+        repo.events.length = eventCount;
         repo.rollbacks += 1;
         throw error;
       }
