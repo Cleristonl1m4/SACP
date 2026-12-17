@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Instalação, implantação, rollback e backup |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -50,7 +50,7 @@ flowchart LR
     P -- "arquivos estáticos de dist/" --> S["Frontend compilado"]
     P -- "/api" --> A["API Node.js (dist-server/index.js)"]
     A -- "mssql (TLS)" --> R[("REPTEC")]
-    A -- "mssql (TLS), somente leitura" --> C[("CIGAM")]
+    A -- "mssql (TLS), leitura; escrita só na GEACOMP com ERP_FOLLOWUP_ENABLED" --> C[("CIGAM")]
     A -- "HTTPS" --> L["API de login do Cigam"]
 ```
 
@@ -60,13 +60,14 @@ Pontos registrados:
 - Não usar `vite preview` em produção.
 - O proxy deve **sobrescrever** o `X-Forwarded-For`, e a API deve ter `TRUST_PROXY` com o número de saltos (ex.: `1`).
 - Restringir `GET /api/health` no proxy, porque é público e revela o estado dos bancos.
+- Link público da comissão (com `ERP_FOLLOWUP_ENABLED`): fora da rede, publicar **apenas** `/comissao/`, `/assets/` e `/api/public/*`, com HTTPS, no endereço de `PUBLIC_LINK_BASE_URL`. As demais rotas da API continuam só na rede interna ([acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md#8-implantação)).
 - Rate limit e revogação de sessão ficam em memória por instância: com mais de uma instância, usar afinidade de sessão ou armazenamento compartilhado (README, seção "Segurança").
 
 ## 3. Pré-requisitos
 
 - Node.js e npm instalados (versão: Pendente de validação; ver [configuracao.md](configuracao.md#2-requisitos-de-software)).
 - Acesso de rede do servidor da API aos dois SQL Server e à API de login do Cigam.
-- Usuário SQL do REPTEC (leitura e escrita nos objetos do SACP) e usuário SQL somente leitura no CIGAM.
+- Usuário SQL do REPTEC (leitura e escrita nos objetos do SACP) e, no CIGAM, usuário SQL só com `SELECT` nas tabelas lidas e, com o acompanhamento ligado, `INSERT` em `dbo.GEACOMP`.
 - Variáveis de ambiente de produção definidas fora do repositório ([configuracao.md](configuracao.md)).
 - Certificado HTTPS no proxy reverso.
 - Relógios do servidor da API e do REPTEC sincronizados por NTP (tolerância de 30 s; README).
@@ -98,7 +99,9 @@ Responsável: DBA ou responsável autorizado (Pendente de validação). Ferramen
 | 4 | Verificar a 002: todas as linhas com `Situacao = 'OK'` | `sql/migrations/002_verificar_acesso_usuario_sistema.sql` |
 | 5 | Criar a gestão de usuários (opcional: preencher `@UsuarioBancoApp` para conceder `EXECUTE`) | `sql/migrations/003_acesso_gestao_usuarios.sql` |
 | 6 | Verificar a 003: todas as linhas com `Situacao = 'OK'` | `sql/migrations/003_verificar_acesso_gestao_usuarios.sql` |
-| 7 | Só então publicar o código | Seção 6 |
+| 7 | Criar o histórico e a fila do acompanhamento no Cigam (necessária só para ligar `ERP_FOLLOWUP_ENABLED`; não concede permissões) | `sql/migrations/004_acompanhamento_cigam.sql` |
+| 8 | Verificar a 004: todas as linhas com `Situacao = 'OK'` | `sql/migrations/004_verificar_acompanhamento_cigam.sql` |
+| 9 | Só então publicar o código | Seção 6 |
 
 Comportamento esperado:
 - Sucesso: "Commands completed successfully". Em erro, a 002 e a 003 não alteram nada (transação única).

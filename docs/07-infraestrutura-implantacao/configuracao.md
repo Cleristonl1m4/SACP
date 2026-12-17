@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Configuração e variáveis de ambiente |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -30,7 +30,8 @@ Siglas: API (Application Programming Interface), LAN (Local Area Network, rede l
 |---|---|---|---|
 | Desenvolvimento | `npm run dev` (`scripts/dev.mjs`): API com `tsx watch` (`dev:api`) e frontend com Vite (`dev:web`) | `NODE_ENV` ausente = `development`; o Vite encaminha `/api` para a API; sem `SESSION_SECRET` forte, usa segredo aleatório (sessões caem ao reiniciar) | Confirmado |
 | Desenvolvimento em rede local | `npm run dev:lan` | Vite escuta na rede; API só em `127.0.0.1`; `TRUST_PROXY=loopback`; `COOKIE_SECURE=false`; tráfego HTTP **sem criptografia**; uso apenas em rede interna confiável | Confirmado (README, `scripts/dev.mjs`, `vite.config.ts`) |
-| Homologação | Não definido no repositório | — | Pendente de validação |
+| Desenvolvimento com banco escolhido | `npm run dev:homolog` (CIGAM_HOMOLOG) ou `npm run dev:producao` (CIGAM) | Definem `CIGAM_DB_NAME` para a API, com precedência sobre o `.env`; combinável com `dev:lan` via `npm run dev:lan -- --cigam=homolog`; o `dev:producao` mostra um alerta de dados reais e a API registra `config.warning` | Confirmado (`scripts/dev.mjs`) |
+| Homologação (servidor) | Não definido no repositório | Sem `NODE_ENV=production`, usa `CIGAM_HOMOLOG` | Pendente de validação |
 | Produção | `npm run build`, `npm run build:api`, `npm run start:api` com `NODE_ENV=production`, atrás de proxy reverso com HTTPS | Validações de boot rígidas (seção 8) | Descrito no README e em [arquitetura.md](../04-arquitetura/arquitetura.md); ambiente real: Pendente de validação |
 
 Procedimento de implantação: [implantacao.md](implantacao.md).
@@ -86,6 +87,11 @@ Coluna "Prod." = obrigatória em produção (`NODE_ENV=production`), isto é, se
 | `TRUST_PROXY` | Condicional | vazio (desligado) | Saltos de proxy confiáveis para obter o IP real (rate limit) e o protocolo | Produção recusa `true`; aceita número ≥ 1, `loopback`, `linklocal`, `uniquelocal` ou lista de IPs/sub-redes CIDR. Atrás de proxy reverso, deve ser configurada ([arquitetura.md](../04-arquitetura/arquitetura.md)) |
 | `CIGAM_LOGIN_URL` | Sim | — | Endpoint da API de login do Cigam | Produção exige URL válida com `https`; sem ela em desenvolvimento, aviso e login com 503 |
 | `CIGAM_TIMEOUT_MS` | Não | `10000` | Tempo limite da chamada de login ao Cigam | Valor não numérico ou ≤ 0 volta ao padrão |
+| `ERP_FOLLOWUP_ENABLED` | Não | `false` | Liga o histórico, o link público e o acompanhamento no Cigam ([acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md)) | Booleano |
+| `PUBLIC_LINK_BASE_URL` | Com a chave ligada | — | Endereço público onde `/comissao/` é publicado | Ligada: a API não inicia sem URL válida (qualquer ambiente); produção exige `https` |
+| `ERP_FOLLOWUP_INTERVAL_MS` | Não | `60000` | Intervalo entre lotes de envio ao Cigam | Abaixo de 5000 ou inválido volta ao padrão |
+| `ERP_FOLLOWUP_CAMPO26` | Não | `' '` | Valor de `GEACOMP.Campo26` | Exatamente 1 caractere (com a chave ligada) |
+| `ERP_FOLLOWUP_CAMPO39` | Não | `false` | Valor de `GEACOMP.Campo39` | Booleano |
 
 As antigas `CIGAM_AUTORIZADOR_TIPOS` e `CIGAM_AUTORIZADOR_CODIGOS` não são mais lidas: as permissões vêm do cadastro central no REPTEC (README).
 
@@ -96,7 +102,7 @@ Cada banco aceita variáveis com prefixo próprio (`REPTEC_DB_*`, `CIGAM_DB_*`) 
 | Configuração | REPTEC (ordem de precedência) | CIGAM (ordem de precedência) | Padrão |
 |---|---|---|---|
 | Host | `REPTEC_DB_HOST` → `DB_SERVER` → `DB_HOST` | `CIGAM_DB_HOST` → `DB_SERVER` → `DB_HOST` | REPTEC: `localhost`; CIGAM: nenhum (erro na primeira consulta) |
-| Banco | `REPTEC_DB_NAME` → `DB_DATABASE` → `DB_NAME` | `CIGAM_DB_NAME` | `REPTEC` / `CIGAM` |
+| Banco | `REPTEC_DB_NAME` → `DB_DATABASE` → `DB_NAME` | `CIGAM_DB_NAME` | `REPTEC` / `CIGAM` em produção (`NODE_ENV=production`) e `CIGAM_HOMOLOG` nos demais ambientes |
 | Usuário | `REPTEC_DB_USER` → `DB_USER` | `CIGAM_DB_USER` → `DB_USER` | — |
 | Senha | `REPTEC_DB_PASSWORD` → `DB_PASSWORD` | `CIGAM_DB_PASSWORD` → `DB_PASSWORD` | — |
 | Porta | `REPTEC_DB_PORT` → `DB_PORT` | `CIGAM_DB_PORT` → `DB_PORT` | `1433` |
@@ -105,9 +111,17 @@ Cada banco aceita variáveis com prefixo próprio (`REPTEC_DB_*`, `CIGAM_DB_*`) 
 | Tamanho do pool | `DB_POOL_MAX` | `DB_POOL_MAX` | `10` |
 
 Observações:
-- O `CIGAM` **não** herda `DB_NAME`/`DB_DATABASE`: sem `CIGAM_DB_NAME`, usa `CIGAM`.
+- O `CIGAM` **não** herda `DB_NAME`/`DB_DATABASE`: sem `CIGAM_DB_NAME`, usa `CIGAM` em produção e `CIGAM_HOMOLOG` em homologação, testes e desenvolvimento.
+- **Ambientes:** produção usa os bancos `REPTEC` e `CIGAM`; homologação/testes usa `REPTEC` e `CIGAM_HOMOLOG`, com o mesmo servidor, usuário e senha (só muda o nome do banco).
+- Na subida, a API registra `db.config` com o ambiente e os nomes dos bancos (`reptec`, `cigam`, `cigamWrite`), sem host nem credenciais.
+- Se a leitura ou a gravação do Cigam apontar para o banco do outro ambiente (`CIGAM` fora de produção, ou `CIGAM_HOMOLOG` em produção), a API sobe com **aviso** (`config.warning`).
 - Em produção, `encrypt=false` ou `trustServerCertificate=true` geram **aviso** (`config.warning`), não erro.
-- Para o CIGAM, usar usuário SQL somente leitura (README, `.env.example`).
+- Para o CIGAM, usar usuário SQL só com `SELECT` nas tabelas lidas e, se o acompanhamento for ligado, `INSERT` em `dbo.GEACOMP` ([acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md)). O usuário atual tem mais permissão que isso na `GEACOMP` (Pendente de validação com o DBA).
+- **Escrita no CIGAM** (só o acompanhamento, com `ERP_FOLLOWUP_ENABLED`):
+  - por padrão, a gravação usa a mesma conexão e o mesmo usuário do Cigam, que então precisa de `INSERT` em `dbo.GEACOMP`;
+  - `CIGAM_WRITE_DB_HOST`, `CIGAM_WRITE_DB_NAME`, `CIGAM_WRITE_DB_USER`, `CIGAM_WRITE_DB_PASSWORD` e `CIGAM_WRITE_DB_PORT` são opcionais e trocam só essa conexão (ex.: outro usuário); fora de produção a gravação já herda `CIGAM_HOMOLOG`; o pool dela tem no máximo 2 conexões;
+  - `CIGAM_WRITE_DB_USER` sem `CIGAM_WRITE_DB_PASSWORD` é recusado;
+  - em produção, com a chave ligada, a API não inicia sem `TRUST_PROXY`.
 - Detalhes dos pools: [banco-dados.md](../04-arquitetura/banco-dados.md#2-conexões-e-pools).
 
 ## 7. Variáveis do ambiente de desenvolvimento
