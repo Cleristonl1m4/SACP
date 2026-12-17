@@ -4,9 +4,9 @@
 |---|---|
 | Documento | ADR-004: CIGAM somente leitura e gravação apenas no REPTEC |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -14,8 +14,10 @@
 |---|---|
 | Identificador | ADR-004 |
 | Título | CIGAM somente leitura; gravação das autorizações apenas no banco REPTEC |
-| Status | Aceita (evidenciada no código e registrada na ERS, seção 18, e no README) |
+| Status | Aceita, parcialmente substituída pela [ADR-015](adr-015-acompanhamento-no-cigam-com-outbox-e-link-publico.md) |
 | Data | Não registrada |
+
+> **Nota (2026-12-15):** esta decisão foi parcialmente substituída pela [ADR-015](adr-015-acompanhamento-no-cigam-com-outbox-e-link-publico.md). Com `ERP_FOLLOWUP_ENABLED=true` (desligada por padrão), o SACP passa a incluir o acompanhamento do item em `dbo.GEACOMP`, única escrita no Cigam. A leitura de pedidos, itens e usuários e a gravação das autorizações no REPTEC continuam como abaixo. O texto original foi preservado; ele estava evidenciado no código e registrado na ERS, seção 18, e no README.
 
 ## Contexto
 

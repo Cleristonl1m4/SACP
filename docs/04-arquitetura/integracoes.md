@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Integrações do SACP |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -16,7 +16,7 @@ Este documento descreve os sistemas externos com que a API do SACP se comunica: 
 
 1. [Visão geral](#1-visão-geral)
 2. [API de login do Cigam](#2-api-de-login-do-cigam)
-3. [Banco CIGAM (somente leitura)](#3-banco-cigam-somente-leitura)
+3. [Banco CIGAM (leitura e inclusão do acompanhamento)](#3-banco-cigam-leitura-e-inclusão-do-acompanhamento)
 4. [Cadastro de usuários do Cigam (GEUSUARI)](#4-cadastro-de-usuários-do-cigam-geusuari)
 5. [Banco REPTEC (leitura e escrita)](#5-banco-reptec-leitura-e-escrita)
 6. [Retentativas](#6-retentativas)
@@ -31,7 +31,9 @@ Este documento descreve os sistemas externos com que a API do SACP se comunica: 
 | API de login do Cigam | SACP -> Cigam | HTTP(S), `POST` JSON | `server/infra/cigamAuthClient.ts` | `CigamAuthClient` |
 | Banco CIGAM: pedidos e itens | Leitura | SQL Server (TDS — Tabular Data Stream, via `mssql`) | `server/infra/cigamRepository.ts` | `CigamRepository` |
 | Banco CIGAM: `GEUSUARI` | Leitura | SQL Server | `server/infra/cigamUserDirectory.ts` | `CigamUserDirectory` |
+| Banco CIGAM: `GEACOMP` (acompanhamento) | Inclusão, só com `ERP_FOLLOWUP_ENABLED=true` | SQL Server | `server/infra/cigamFollowupWriter.ts` | `CigamFollowupWriter` |
 | Banco REPTEC: `sacp.authorizations` | Leitura e escrita | SQL Server | `server/infra/reptecRepository.ts` | `ReptecRepository` |
+| Banco REPTEC: `sacp.authorization_events` e `sacp.erp_followups` | Leitura e escrita (histórico e fila do acompanhamento) | SQL Server | `server/infra/reptecRepository.ts`, `server/infra/followupQueueRepository.ts` | `ReptecRepository`, `FollowupQueue` |
 | Banco REPTEC: `dbo.ACESSO_vw_SACP` | Leitura | SQL Server | `server/infra/accessRepository.ts` | `AccessRepository` |
 | Banco REPTEC: `dbo.ACESSO_sp_*` | Execução de procedures (leitura e escrita no cadastro) | SQL Server | `server/infra/accessAdminRepository.ts` | `AccessAdminRepository` |
 
@@ -41,12 +43,14 @@ As portas estão em `server/application/ports.ts`, e as implementações reais s
 flowchart LR
   api["API SACP"]
   login["API de login do Cigam"]
-  subgraph cigam["Banco CIGAM - somente leitura"]
+  subgraph cigam["Banco CIGAM"]
     ped["FAPEDIDO, GEEMPRES,<br/>FAITEMPE, ESMATERI"]
     usu["GEUSUARI<br/>(Cd_usuario, Usuario, Nome)"]
+    gea["GEACOMP<br/>(acompanhamento)"]
   end
   subgraph reptec["Banco REPTEC"]
     auth["sacp.authorizations"]
+    evt["sacp.authorization_events,<br/>sacp.erp_followups"]
     vw["dbo.ACESSO_vw_SACP"]
     sp["dbo.ACESSO_sp_*"]
   end
@@ -54,6 +58,8 @@ flowchart LR
   api -->|"SELECT"| ped
   api -->|"SELECT"| usu
   api -->|"SELECT, INSERT, UPDATE"| auth
+  api -->|"SELECT, INSERT, UPDATE"| evt
+  api -->|"INSERT, com a chave ligada"| gea
   api -->|"SELECT"| vw
   api -->|"EXEC"| sp
 ```
@@ -118,7 +124,9 @@ Ponto de atenção (Confirmado no código): uma resposta HTTP de erro (por exemp
 - **Limites de tentativa:** no login e na confirmação há limites de tentativa ([api.md, seção 4](api.md#4-rate-limit)). Na confirmação, falhas `UPSTREAM` também contam no limite, o que limita o tráfego enviado ao Cigam.
 - **E-mail recusado antes da chamada:** um valor com `@` no login é recusado antes de chamar o Cigam (`server/domain/validation.ts`, `looksLikeEmail`).
 
-## 3. Banco CIGAM (somente leitura)
+## 3. Banco CIGAM (leitura e inclusão do acompanhamento)
+
+Pedidos, itens, clientes, materiais e usuários são **somente leitura**. A única escrita do SACP no CIGAM é a inclusão do acompanhamento do item em `dbo.GEACOMP`, feita só com `ERP_FOLLOWUP_ENABLED=true` (padrão `false`) e descrita na [seção 3.4](#34-gravação-do-acompanhamento-geacomp). Decisão: [ADR-015](adr/adr-015-acompanhamento-no-cigam-com-outbox-e-link-publico.md), que substitui parcialmente a [ADR-004](adr/adr-004-cigam-somente-leitura-e-gravacao-no-reptec.md).
 
 ### 3.1 Finalidade e tabelas
 
@@ -126,7 +134,7 @@ Ponto de atenção (Confirmado no código): uma resposta HTTP de erro (por exemp
 |---|---|---|
 | `FAPEDIDO` | Capa do pedido | `Cd_pedido`, `Dt_pedido`, `Total_pedido`, `Cd_cliente`, `Cd_representant` |
 | `GEEMPRES` | Nome do cliente e do representante | `Cd_empresa`, `Nome_completo` |
-| `FAITEMPE` | Itens | `Cd_pedido`, `Sequencia`, `Cd_material`, `Cd_especif1`, `Quantidade`, `Pr_unitario`, `Vl_total_item_l`, `Controle` |
+| `FAITEMPE` | Itens | `Cd_pedido`, `Sequencia`, `Sequencia_dia`, `Cd_material`, `Cd_especif1`, `Quantidade`, `Pr_unitario`, `Vl_total_item_l`, `Controle` |
 | `ESMATERI` | Descrição do material | `Cd_material`, `Descricao` |
 
 Evidência: `server/infra/cigamRepository.ts`. Detalhes de tipos e chaves: [banco-dados.md](banco-dados.md).
@@ -141,6 +149,7 @@ Evidência: `server/infra/cigamRepository.ts`. Detalhes de tipos e chaves: [banc
 
 - Todas as consultas são parametrizadas. Os filtros de texto usam `LIKE` com `ESCAPE` (`escapeLike`).
 - Só constantes internas são interpoladas no SQL: controles elegíveis, cliente 101, prefixo `CT` e limites `TOP`.
+- As três consultas leem só a linha principal do item (`Sequencia_dia = 0`, `ELIGIBLE_ITEM_SQL`): a `FAITEMPE` guarda mais de uma linha por item (`Sequencia_dia` 0, 1…), o que fazia o item aparecer repetido e a confirmação falhar (correção de 2026-12-15). Que a linha 0 é a principal foi deduzido dos dados: Pendente de validação com o suporte do ERP.
 - O motivo do `NOLOCK`, registrado no código, é que uma tela do Cigam aberta no meio de uma alteração mantém locks em `FAITEMPE` por horas. O custo aceito é que pode aparecer um pedido em edição ainda não gravado.
 
 ### 3.3 Conexão
@@ -150,7 +159,22 @@ Evidência: `server/infra/cigamRepository.ts`. Detalhes de tipos e chaves: [banc
 - Sem `CIGAM_DB_HOST`/`DB_HOST`, a criação do pool lança um erro.
 - Evidência: `server/infra/db.ts`, `server/config/env.ts`.
 
-O README recomenda um usuário SQL somente leitura para o CIGAM. A adoção nos ambientes está **Pendente de validação**.
+O README recomenda um usuário SQL somente leitura para o CIGAM. Para o acompanhamento, esse mesmo usuário precisa também de `INSERT` em `dbo.GEACOMP` (sem usuário de banco novo; decisão de 2026-12-14). Em 2026-12-15, o usuário do SACP no Cigam tinha `CONTROL` na `dbo.GEACOMP` em produção e homologação, mais que o necessário: Pendente de validação com o DBA.
+
+### 3.4 Gravação do acompanhamento (GEACOMP)
+
+Resumo. O desenho completo (colunas gravadas, texto do `Historico`, reenvio, revogação e implantação) está em [acompanhamento-cigam.md](acompanhamento-cigam.md).
+
+| Item | Valor | Evidência |
+|---|---|---|
+| Quando | Só com `ERP_FOLLOWUP_ENABLED=true`. Fora da requisição: a confirmação grava o evento e a fila no REPTEC, e o worker envia depois | `server/application/authorizeItems.ts`, `server/index.ts` |
+| Operação | `INSERT` em `dbo.GEACOMP` com `Tipo_acompanham = 'I'`, assunto, histórico e o link público (`Sharepoint`), protegido por `IF NOT EXISTS` (mesmo cliente, pedido, item, tipo e link) | `server/infra/cigamFollowupWriter.ts` (`GEACOMP_INSERT_SQL`) |
+| Transação | Transação própria no Cigam, com `XACT_ABORT OFF` por causa da trigger `GDI_GEACOMP_BIDM_FA_ACOMPANHAMENTO_CRM` | `cigamFollowupWriter.ts` |
+| Ciclo | A cada `ERP_FOLLOWUP_INTERVAL_MS` (padrão 60 s), lote de até 5 itens, reserva de 5 min (`UPDLOCK`, `READPAST`, `locked_until`) | `server/application/erpFollowupWorker.ts`, `server/infra/followupQueueRepository.ts` |
+| Novas tentativas | Esperas de 1 min, 5 min, 15 min, 1 h e depois 6 h, até 20 tentativas (cerca de 4 dias); dado que não cabe no Cigam falha na hora (`status = 'failed'`) | `erpFollowupWorker.ts` (`RETRY_DELAYS_MS`, `MAX_ATTEMPTS`) |
+| Conexão | Pool `CIGAM_WRITE`: a mesma conexão e o mesmo usuário do Cigam, salvo se `CIGAM_WRITE_DB_*` for definida | `server/infra/db.ts`, `server/config/env.ts` |
+| Logs | `erp_followup.*`, só com códigos de erro e sem o link | [monitoramento.md](../07-infraestrutura-implantacao/monitoramento.md) |
+| Teste contra a GEACOMP real | Não realizado | Pendente de validação |
 
 ## 4. Cadastro de usuários do Cigam (GEUSUARI)
 
@@ -229,9 +253,9 @@ Nos erros traduzidos, o log `request.failed` registra só `name:code` da causa, 
 | Sistema | Responsabilidade do SACP | Restrições | Evidência |
 |---|---|---|---|
 | API de login do Cigam | Repassar as credenciais digitadas e interpretar a resposta | Nunca armazenar a senha nem o hash retornado. HTTPS obrigatório em produção. Sem redirecionamento. | `README.md`, `server/config/env.ts`, `cigamAuthClient.ts` |
-| Banco CIGAM | Ler pedidos, itens e usuários | **Nenhuma escrita** (RN-016). Não executar migrations no CIGAM. Ler só as colunas necessárias do `GEUSUARI`. | `README.md`, `cigamRepository.ts`, `cigamUserDirectory.ts` |
-| Banco REPTEC | Gravar autorizações; ler o cadastro; executar procedures de gestão | Acesso ao cadastro só pela visão `ACESSO_vw_SACP` e pelas procedures. Usuário de banco restrito (recomendação do README). | `README.md`, `accessRepository.ts`, `accessAdminRepository.ts` |
-| DBA ou responsável | Aplicar as migrations 001 a 003 no REPTEC, na ordem documentada | Manual, sem controle automático de versão de schema | `README.md` (Pendente de validação) |
+| Banco CIGAM | Ler pedidos, itens e usuários; incluir o acompanhamento do item na `GEACOMP` com a chave ligada | Nenhuma outra escrita (RN-016). Não executar migrations no CIGAM. Ler só as colunas necessárias do `GEUSUARI`. Na `GEACOMP`, só `INSERT`, sem `UPDATE` nem `DELETE`. | `README.md`, `cigamRepository.ts`, `cigamUserDirectory.ts`, `cigamFollowupWriter.ts` |
+| Banco REPTEC | Gravar autorizações, o histórico (`sacp.authorization_events`) e a fila (`sacp.erp_followups`); ler o cadastro; executar procedures de gestão | Acesso ao cadastro só pela visão `ACESSO_vw_SACP` e pelas procedures. Usuário de banco restrito (recomendação do README). | `README.md`, `accessRepository.ts`, `accessAdminRepository.ts` |
+| DBA ou responsável | Aplicar as migrations 001 a 004 no REPTEC, na ordem documentada (a 004 é necessária só para ligar `ERP_FOLLOWUP_ENABLED`); conceder `INSERT` em `dbo.GEACOMP` ao usuário do SACP no Cigam | Manual, sem controle automático de versão de schema | `README.md` (Pendente de validação) |
 
 Exemplos de variáveis (sempre placeholders): `CIGAM_LOGIN_URL=https://<cigam-host>/…`, `DB_HOST=<reptec-sql-host>`, `CIGAM_DB_HOST=<cigam-sql-host>`. Lista completa: [configuracao.md](../07-infraestrutura-implantacao/configuracao.md).
 
@@ -244,5 +268,7 @@ Exemplos de variáveis (sempre placeholders): `CIGAM_LOGIN_URL=https://<cigam-ho
 | R-03 | Uma resposta de erro HTTP do Cigam com JSON é interpretada como credencial inválida: o usuário vê "Credenciais inválidas" durante uma falha do Cigam e consome tentativas do limite | Confirmado (código); impacto: Inferido |
 | R-04 | Falhas de banco do CIGAM nas consultas de pedidos e itens respondem 500, não 503 | Confirmado |
 | R-05 | A leitura com `NOLOCK` pode exibir dados não confirmados. A gravação revalida sem `NOLOCK`. | Confirmado (custo aceito no código) |
-| R-06 | Usuário SQL do CIGAM somente leitura e usuário do REPTEC com menor privilégio | Pendente de validação |
+| R-06 | Usuário SQL do CIGAM com menor privilégio (`SELECT` nas tabelas lidas e, para o acompanhamento, só `INSERT` em `dbo.GEACOMP`; hoje tem `CONTROL` nela) e usuário do REPTEC com menor privilégio | Pendente de validação |
 | R-07 | Homologação das consultas de negócio com pedidos reais de teste. Houve leituras reais em desenvolvimento, e as gravações de teste usaram transação com rollback. | Pendente de validação |
+| R-08 | Gravação na `GEACOMP` não testada contra o banco real; valores de `Campo26`/`Campo39` e efeito da trigger de sincronismo com o CRM a confirmar com o suporte do ERP | Pendente de validação |
+| R-09 | O link público fica em claro na `GEACOMP` (`Historico`, `Sharepoint`): quem lê essa tabela fora da tela do Cigam vê links válidos | Confirmado (desenho); quem tem acesso: Pendente de validação |
