@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Requisitos não funcionais |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -48,6 +48,8 @@ Requisitos não funcionais (RNF) do SACP, verificados no código, na configuraç
 | RNF-017 | Recuperação de falhas | Reconexão, rollback e recuperação na interface | Confirmado |
 | RNF-018 | Disponibilidade / escalabilidade | Estado em memória por instância | Confirmado (restrição) |
 | RNF-019 | Rastreabilidade | Identificação do responsável e auditoria de acessos | Confirmado |
+| RNF-020 | Segurança | Proteção da rota pública do link da comissão (sem login) | Confirmado no código (desligada por padrão) |
+| RNF-021 | Confiabilidade | Envio ao Cigam desacoplado da confirmação, com fila, novas tentativas e sem duplicidade | Confirmado no código (desligado por padrão; não testado contra o Cigam real) |
 
 ## 3. Detalhamento
 
@@ -67,7 +69,7 @@ Requisitos não funcionais (RNF) do SACP, verificados no código, na configuraç
 
 - **Descrição:** limites por janela deslizante de 15 minutos, com resposta `429` e `Retry-After` (valores em [regras-negocio.md](regras-negocio.md), RN-027). A tentativa é reservada antes da chamada assíncrona, para que requisições simultâneas não ultrapassem o limite. IPv6 é agrupado por prefixo /64. O número de chaves é limitado (10.000) e há limpeza periódica.
 - **Evidência:** `server/app.ts`; `server/http/rateLimit.ts`; `server/http/routes.ts` (`withReservation`).
-- **Status:** Confirmado. Contadores em memória por instância (RNF-018).
+- **Status:** Confirmado. Contadores em memória por instância (RNF-018). Os limites por IP do link público estão em RNF-020.
 
 ### RNF-004 — Cabeçalhos, limite de corpo e erros sem detalhes internos
 
@@ -83,7 +85,7 @@ Requisitos não funcionais (RNF) do SACP, verificados no código, na configuraç
 
 ### RNF-006 — Configuração de produção com falha cedo
 
-- **Descrição:** com `NODE_ENV=production`, a API não inicia sem `SESSION_SECRET` forte (≥ 32 caracteres, sem texto de exemplo, variedade mínima de caracteres), `APP_ORIGIN` `https` válido, `CIGAM_LOGIN_URL` `https` e `TRUST_PROXY` seguro; a mensagem lista os nomes das variáveis, nunca os valores. Avisos para bancos sem criptografia ou com certificado não verificado.
+- **Descrição:** com `NODE_ENV=production`, a API não inicia sem `SESSION_SECRET` forte (≥ 32 caracteres, sem texto de exemplo, variedade mínima de caracteres), `APP_ORIGIN` `https` válido, `CIGAM_LOGIN_URL` `https` e `TRUST_PROXY` seguro; com `ERP_FOLLOWUP_ENABLED=true`, também exige `PUBLIC_LINK_BASE_URL` válido (`https` em produção) e, em produção, `TRUST_PROXY`; `CIGAM_WRITE_DB_USER` sem `CIGAM_WRITE_DB_PASSWORD` é recusado; a mensagem lista os nomes das variáveis, nunca os valores. Avisos para bancos sem criptografia ou com certificado não verificado.
 - **Evidência:** `server/config/env.ts`; `server/index.ts`; teste `server/config/env.test.ts`.
 - **Status:** Confirmado.
 
@@ -91,7 +93,7 @@ Requisitos não funcionais (RNF) do SACP, verificados no código, na configuraç
 
 - **Descrição:** layout desenhado primeiro para celular: cartões empilhados, rodapé fixo de ação no detalhe do pedido, modais como "sheet" inferior no celular e diálogo centralizado no desktop, navegação por abas no topo a partir de 768 px (`md`) e barra inferior abaixo disso, áreas seguras (`env(safe-area-inset-bottom)`), alguns campos (datas da pesquisa, percentuais, ordenação de usuários) com fonte maior no celular (`text-base`; motivo Inferido: evitar zoom automático), botões e campos com altura mínima de 44 px (`min-h-11`).
 - **Evidência:** `src/App.tsx`; `src/components/ui/Button.tsx`; `src/components/ui/Field.tsx`; `src/components/Modal.tsx`; `src/screens/OrderDetailScreen.tsx`.
-- **Validação:** feita em navegador durante o desenvolvimento nas larguras 320, 360, 375 e 412 px e em 1280 px, sem rolagem horizontal e com alvos ≥ 44 px (Confirmado). Não testado em iOS real (Pendente de validação).
+- **Validação:** feita em navegador durante o desenvolvimento nas larguras 320, 360, 375 e 412 px e em 1280 px, sem rolagem horizontal e com alvos ≥ 44 px (Confirmado). A página pública do link da comissão (RF-019) foi validada em 2026-12-15 em 320, 360, 375, 412 px e desktop, com dados fictícios. Não testado em iOS real (Pendente de validação).
 - **Status:** Confirmado com ressalva: o botão "Fechar" do modal de confirmação de autorização tem 40 px (`h-10 w-10` em `src/components/ConfirmAuthorizationModal.tsx`), abaixo de 44 px.
 
 ### RNF-008 — Acessibilidade
@@ -120,7 +122,7 @@ Requisitos não funcionais (RNF) do SACP, verificados no código, na configuraç
 
 ### RNF-012 — Observabilidade
 
-- **Descrição:** log estruturado com uma linha JSON por evento (`ts`, `level`, `event` e campos), sem senhas, cookies ou corpos. Cabeçalho `X-Request-Id` em toda resposta, repetido nos logs. Eventos: `server.listening`, `config.warning`, `login.success`, `login.failure`, `login.access_denied`, `login.rate_limited`, `authorization.saved`, `authorization.password_failure`, `authorization.rate_limited`, `report.exported`, `report.rate_limited`, `admin.user_created`, `admin.user_updated`, `admin.denied`, `request.failed`.
+- **Descrição:** log estruturado com uma linha JSON por evento (`ts`, `level`, `event` e campos), sem senhas, cookies ou corpos. Cabeçalho `X-Request-Id` em toda resposta, repetido nos logs. Eventos: `server.listening`, `config.warning`, `login.success`, `login.failure`, `login.access_denied`, `login.rate_limited`, `authorization.saved`, `authorization.password_failure`, `authorization.rate_limited`, `report.exported`, `report.rate_limited`, `admin.user_created`, `admin.user_updated`, `admin.denied`, `request.failed`; com o acompanhamento no Cigam, `erp_followup.enabled`, `erp_followup.sent`, `erp_followup.retry`, `erp_followup.gave_up`, `erp_followup.invalid`, `erp_followup.queue_update_failed` e `erp_followup.batch_failed` (só códigos de erro, sem dados do pedido nem o link), e `public_link.not_found` e `public_link.rate_limited` (sem o token).
 - **Evidência:** `server/infra/logger.ts`; `server/http/middlewares.ts` (`requestContext`); `server/http/routes.ts`; `server/http/adminRoutes.ts`; `server/http/errorHandler.ts`.
 - **Status:** Confirmado. Coleta, retenção e alertas: ver [../07-infraestrutura-implantacao/monitoramento.md](../07-infraestrutura-implantacao/monitoramento.md).
 
@@ -138,9 +140,9 @@ Requisitos não funcionais (RNF) do SACP, verificados no código, na configuraç
 
 ### RNF-015 — Integridade dos dados
 
-- **Descrição:** chave única por pedido e sequência; `CHECK` do percentual entre 0 e 100 e tipo `decimal(5,2)`; data/hora de gravação em UTC pelo banco (`SYSUTCDATETIME()`); revalidação no Cigam antes de gravar (RN-019); gravação coletiva atômica (RN-011); retrato dos dados do pedido/item na autorização (RN-023); nenhuma escrita no Cigam (RN-016); login em maiúsculas por `CHECK` no cadastro central.
-- **Evidência:** `sql/migrations/001_create_sacp_schema.sql`; `sql/migrations/003_acesso_gestao_usuarios.sql`; `server/infra/reptecRepository.ts`.
-- **Status:** Confirmado. A substituição não mantém histórico do valor anterior (RN-012).
+- **Descrição:** chave única por pedido e sequência; `CHECK` do percentual entre 0 e 100 e tipo `decimal(5,2)`; data/hora de gravação em UTC pelo banco (`SYSUTCDATETIME()`); revalidação no Cigam antes de gravar (RN-019); gravação coletiva atômica (RN-011); retrato dos dados do pedido/item na autorização (RN-023); no Cigam, só a inclusão do acompanhamento do item em `dbo.GEACOMP`, com `ERP_FOLLOWUP_ENABLED=true` (RN-016), sem alterar dados existentes; leitura só da linha principal do item na `FAITEMPE` (`Sequencia_dia = 0`, RN-003), o que evita item repetido; login em maiúsculas por `CHECK` no cadastro central. Com a chave ligada, o histórico (`sacp.authorization_events`) é gravado na mesma transação da autorização e não é alterado pela aplicação.
+- **Evidência:** `sql/migrations/001_create_sacp_schema.sql`; `sql/migrations/003_acesso_gestao_usuarios.sql`; `sql/migrations/004_acompanhamento_cigam.sql`; `server/infra/reptecRepository.ts`; `server/infra/cigamRepository.ts` (`ELIGIBLE_ITEM_SQL`).
+- **Status:** Confirmado. Com a chave desligada (padrão), a substituição não mantém histórico do valor anterior (RN-012). Que a linha `Sequencia_dia = 0` é a principal foi deduzido dos dados: Pendente de validação com o suporte do ERP.
 
 ### RNF-016 — Portabilidade
 
@@ -164,7 +166,19 @@ Requisitos não funcionais (RNF) do SACP, verificados no código, na configuraç
 
 - **Descrição:** cada autorização registra código e nome do responsável (identidade devolvida pelo Cigam) e data/hora UTC; logs de gravação com usuário, pedido e quantidades; alterações de acesso registradas em `ACESSO_Historico` com autor; negações na gestão de usuários registradas em `admin.denied` (sem corpo, nome ou observação).
 - **Evidência:** `server/infra/reptecRepository.ts`; `server/http/routes.ts`; `server/http/adminRoutes.ts`; `sql/migrations/002_acesso_usuario_sistema.sql`; `sql/migrations/003_acesso_gestao_usuarios.sql`.
-- **Status:** Confirmado. Limitação: a substituição apaga o responsável e o percentual anteriores (RN-012).
+- **Status:** Confirmado. Limitação: com a chave `ERP_FOLLOWUP_ENABLED` desligada (padrão), a substituição apaga o responsável e o percentual anteriores (RN-012); ligada, cada confirmação fica em `sacp.authorization_events` e no acompanhamento do item no Cigam (RNF-021).
+
+### RNF-020 — Proteção da rota pública do link da comissão
+
+- **Descrição:** `POST /api/public/commission-view` e a página `/comissao/` não exigem login (RF-019). Controles: token de 256 bits no fragmento do link (não vai ao servidor nem ao `Referer`); o banco guarda só o SHA-256 do token; token malformado, inexistente ou revogado recebe o mesmo `404` genérico; com `ERP_FOLLOWUP_ENABLED=false`, a rota responde `404` sem consultar o banco (interruptor de emergência); limites por IP de 30 tokens inválidos e 300 consultas a cada 15 minutos (`429` com `Retry-After`); cabeçalhos `Cache-Control: no-store`, `Referrer-Policy: no-referrer` e `X-Robots-Tag: noindex`; a resposta não traz o código do usuário que confirmou; o token não vai para o log; revogação por SQL no REPTEC. Em produção com a chave ligada, a API não inicia sem `TRUST_PROXY` e `PUBLIC_LINK_BASE_URL` `https`.
+- **Evidência:** `server/http/routes.ts` (`/public/commission-view`); `server/application/publicCommissionView.ts`; `server/application/linkToken.ts`; `server/app.ts`; `server/config/env.ts`; testes `server/http/app.test.ts` ("link público"), `server/config/env.test.ts`.
+- **Status:** Confirmado no código. Riscos residuais: o link fica em claro no Cigam (`Historico` e `Sharepoint` da `GEACOMP`) e, até o envio, na fila do REPTEC, de modo que quem lê essas tabelas vê links válidos; o link não expira. Publicação externa só de `/comissao/`, dos arquivos de `/assets/` e da rota pública, com HTTPS, HSTS e limite na borda do proxy: Pendente de validação (domínio público ainda não publicado). Ver [../04-arquitetura/acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md), seções 6 e 8.
+
+### RNF-021 — Envio ao Cigam resiliente e sem duplicidade
+
+- **Descrição:** a confirmação não depende do Cigam estar disponível para gravar o acompanhamento: o evento e a fila (`sacp.erp_followups`) são gravados na transação da autorização, e o worker envia depois. O lote (até 5) é reservado com `UPDLOCK` e `READPAST` e prazo de 5 minutos, para que duas instâncias não enviem o mesmo item e a reserva vença se o processo cair. Novas tentativas após 1 min, 5 min, 15 min, 1 h e depois 6 h, até 20 tentativas (cerca de 4 dias); dado que não cabe no Cigam falha na hora. O `INSERT` na `GEACOMP` só acontece se ainda não existir acompanhamento do mesmo cliente, pedido, item, tipo e link (`IF NOT EXISTS`). A fila guarda só o código do erro.
+- **Evidência:** `server/application/erpFollowupWorker.ts`; `server/infra/followupQueueRepository.ts`; `server/infra/cigamFollowupWriter.ts`; `server/infra/reptecRepository.ts` (`recordEvent`); testes `server/application/erpFollowupWorker.test.ts`, `server/application/authorizeItems.test.ts`.
+- **Status:** Confirmado no código, com dublês; desligado por padrão. Comportamento com a trigger real da `GEACOMP` e gravação real no Cigam: não testados (Pendente de validação em homologação). Falhas definitivas não geram alerta automático: dependem da leitura dos logs (`erp_followup.gave_up`, `erp_followup.invalid`) e de reenvio manual por SQL.
 
 ## 4. Correspondência com os RNF da ERS v1.0
 
@@ -194,6 +208,9 @@ Requisitos não funcionais (RNF) do SACP, verificados no código, na configuraç
 | Metas | Definir metas de tempo de resposta e disponibilidade | RNF-009, RNF-010 |
 | Índice | Índice em `sacp.authorizations(created_at)` para o relatório | RNF-009 |
 | Banco | Usuário de banco com menor privilégio (hoje o README e o cadastro de permissões citam `db_owner`) | RNF-005, RNF-015 |
+| Banco (Cigam) | O usuário do SACP no Cigam tem `CONTROL` na `dbo.GEACOMP` (produção e homologação, conferido em 2026-12-15); o necessário é `SELECT` nas tabelas lidas e `INSERT` na `GEACOMP`. Ajuste com o DBA | RNF-015, RNF-021 |
+| Acompanhamento | Gravação real na `GEACOMP` em homologação, efeito da trigger de CRM e valores de `Campo26`/`Campo39` | RNF-021 |
+| Link público | Domínio público com HTTPS, regras do proxy (só `/comissao/`, `/assets/` e a rota pública) e limite na borda; quem lê `dbo.GEACOMP` fora da tela do Cigam | RNF-020 |
 | Dispositivos | Teste em iOS real | RNF-007, RNF-014 |
 | Planilha | Abertura no Microsoft Excel | RNF-014 |
 | Alvo de toque | Botão "Fechar" de 40 px no modal de confirmação de autorização | RNF-007 |

@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Segurança da aplicação |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -29,9 +29,10 @@
 15. [Logs e auditoria](#15-logs-e-auditoria)
 16. [Menor privilégio no banco de dados](#16-menor-privilégio-no-banco-de-dados)
 17. [Proteção de dados pessoais (LGPD)](#17-proteção-de-dados-pessoais-lgpd)
-18. [Ambiente de desenvolvimento na rede local](#18-ambiente-de-desenvolvimento-na-rede-local)
-19. [Recomendações](#19-recomendações)
-20. [Documentos relacionados](#20-documentos-relacionados)
+18. [Link público da comissão e acompanhamento no Cigam](#18-link-público-da-comissão-e-acompanhamento-no-cigam)
+19. [Ambiente de desenvolvimento na rede local](#19-ambiente-de-desenvolvimento-na-rede-local)
+20. [Recomendações](#20-recomendações)
+21. [Documentos relacionados](#21-documentos-relacionados)
 
 ## 1. Objetivo e escopo
 
@@ -99,8 +100,9 @@ Este documento **não** declara conformidade com a LGPD, com o OWASP ASVS nem co
 | Segredos | Validação de configuração em produção | Parcialmente implementado | `server/config/env.ts` (`loadConfig`; depende de `NODE_ENV=production`) |
 | Logs | Log estruturado sem senha, cookie ou corpo | Implementado | `server/infra/logger.ts`, `server/http/routes.ts` |
 | Auditoria | Histórico de mudanças de acesso | Implementado | `dbo.ACESSO_Historico` (`sql/migrations/002*`, `003*`) |
-| Auditoria | Histórico de autorizações de comissão | Parcialmente implementado | `sacp.authorizations` guarda só o estado vigente; trilha apenas em log |
-| Banco | Usuário de banco com menor privilégio | Pendente de validação | `README.md` (seção "Banco REPTEC e migrations"), `sql/migrations/002_acesso_usuario_sistema.sql` |
+| Auditoria | Histórico de autorizações de comissão | Parcialmente implementado | Com `ERP_FOLLOWUP_ENABLED=true`, `sacp.authorization_events` guarda cada confirmação (imutável, com o percentual anterior); com a chave desligada (padrão), `sacp.authorizations` guarda só o estado vigente e a trilha fica apenas em log. `server/application/authorizeItems.ts`, `sql/migrations/004_acompanhamento_cigam.sql` |
+| Link público | Rota sem login com token de 256 bits, hash no banco, revogação, 404 genérico e limites por IP | Parcialmente implementado | `server/application/linkToken.ts`, `server/application/publicCommissionView.ts`, `server/http/routes.ts`. Depende de proxy, `TRUST_PROXY` e HTTPS (seção 18) |
+| Banco | Usuário de banco com menor privilégio | Pendente de validação | `README.md` (seção "Banco REPTEC e migrations"), `sql/migrations/002_acesso_usuario_sistema.sql`. No Cigam, o usuário tem `CONTROL` em `dbo.GEACOMP` (seção 16) |
 | Banco | Conexão criptografada | Parcialmente implementado | `server/config/env.ts` (`encrypt=true` por padrão; só aviso se desligado em produção) |
 | LGPD | Mapeamento de dados pessoais | Parcialmente implementado | Seção 17 (inventário inicial; base legal Pendente de validação) |
 
@@ -150,7 +152,7 @@ O frontend não guarda sessão nem dados em `localStorage`/`sessionStorage` (nen
 | Perfil no cadastro | Papel na aplicação | Acesso | Evidência |
 |---|---|---|---|
 | Consulta | `consulta` | Somente relatório de comissões | `server/domain/roles.ts`, `server/http/middlewares.ts` (`orderReader`) |
-| Autorizador | `autorizador` | Pesquisa, itens, autorização e relatório | `server/domain/roles.ts` (`canAuthorize`) |
+| Autorizador | `autorizador` | Busca pelo número completo, itens e autorização; sem relatório | `server/domain/roles.ts` (`canAuthorize`, `canBrowseOrders`, `canViewReport`) |
 | Administrador | `administrador` | O mesmo do Autorizador, mais gestão de usuários | `server/http/middlewares.ts` (`adminOnly`), `server/http/adminRoutes.ts` |
 
 Perfil desconhecido, inativo ou ausente resulta em recusa (falha fechada). Evidência: `server/application/access.ts` (`resolveAccess`), `server/domain/roles.ts` (`roleFromProfile`, com `Object.hasOwn`). Regras: [RN-013 e RN-014](../02-requisitos/regras-negocio.md).
@@ -160,6 +162,7 @@ Perfil desconhecido, inativo ou ausente resulta em recusa (falha fechada). Evid�
 | Rota | Proteções | Evidência |
 |---|---|---|
 | `GET /api/health` | Nenhuma (pública) | `server/http/routes.ts` |
+| `POST /api/public/commission-view` | **Sem sessão e sem `checkOrigin`**, por desenho. Token no corpo, limites por IP, 404 genérico; com `ERP_FOLLOWUP_ENABLED=false`, 404 sem consultar o banco (seção 18) | `server/http/routes.ts` |
 | `POST /api/auth/login` | `checkOrigin`, rate limit | `server/http/routes.ts` |
 | `GET /api/auth/me` | `auth` | `server/http/routes.ts` |
 | `POST /api/auth/logout` | `checkOrigin` | `server/http/routes.ts` |
@@ -248,6 +251,8 @@ Todos os limitadores usam janela deslizante de 15 minutos, em memória e por ins
 | `adminPeople` | 60 | Login do ator | Cada busca em `GET /api/admin/people` | `server/http/adminRoutes.ts` |
 | `adminCigamUsers` | 60 | Login do ator | Cada busca em `GET /api/admin/cigam-users` | idem |
 | `reports` | 60 | Código do usuário | Cada consulta ou exportação do relatório | `server/http/routes.ts` |
+| `publicLinks` | 300 | IP | Cada consulta em `POST /api/public/commission-view` | `server/app.ts`, `server/http/routes.ts` |
+| `publicLinkFailures` | 30 | IP | Token malformado, inexistente ou revogado (404) na mesma rota | idem |
 
 - Nas rotas de login e confirmação, a tentativa é reservada antes da chamada assíncrona, de modo que requisições paralelas não ultrapassem o limite; resultados que não são falha devolvem a reserva. Evidência: `server/http/routes.ts` (`withReservation`).
 - A resposta de bloqueio é 429 `RATE_LIMITED` com `Retry-After`.
@@ -291,7 +296,9 @@ A documentação existente atribui ambos ao proxy reverso que serve o `dist/` (`
   - `SESSION_SECRET` é fraco: menos de 32 caracteres, texto de placeholder (`replace`, `change`, `example`) ou menos de 16 caracteres distintos;
   - `APP_ORIGIN`/`PUBLIC_BASE_URL` falta, é inválida ou não usa `https`;
   - `CIGAM_LOGIN_URL` falta ou não usa `https`;
-  - `TRUST_PROXY=true`.
+  - `TRUST_PROXY=true`;
+  - com `ERP_FOLLOWUP_ENABLED=true`: `TRUST_PROXY` ausente ou `PUBLIC_LINK_BASE_URL` sem `https`.
+- Com `ERP_FOLLOWUP_ENABLED=true`, a inicialização também é recusada **em qualquer ambiente** se `PUBLIC_LINK_BASE_URL` faltar ou for inválida, se `ERP_FOLLOWUP_CAMPO26` não tiver 1 caractere ou se `CIGAM_WRITE_DB_USER` vier sem `CIGAM_WRITE_DB_PASSWORD` (seção 18.3).
 - As mensagens de erro de configuração listam nomes de variáveis, nunca valores.
 - Fora de produção, um segredo ausente ou com menos de 32 caracteres é substituído por um aleatório, com aviso. Um segredo com 32 caracteres ou mais é aceito sem aviso, mesmo que seja o placeholder do `.env.example`.
 - O controle depende de o ambiente definir `NODE_ENV=production`; o script `start:api` não define essa variável (`package.json`). Garantir isso no ambiente é Pendente de validação.
@@ -318,20 +325,24 @@ Log estruturado em JSON, uma linha por evento, em `stdout`/`stderr` (`server/inf
 | `admin.denied` | warn | `requestId`, `actor`, `route`, `target`, `publicCode` | idem |
 | `request.failed` | error | `requestId`, `status`, `code`, `message`, `cause` | `server/http/errorHandler.ts` |
 | `config.warning`, `server.listening` | warn, info | mensagem, porta | `server/index.ts` |
+| `public_link.not_found`, `public_link.rate_limited` | warn | `requestId`, `ip` (nunca o token) | `server/http/routes.ts` |
+| `erp_followup.enabled`, `erp_followup.sent`, `erp_followup.retry`, `erp_followup.gave_up`, `erp_followup.invalid`, `erp_followup.queue_update_failed`, `erp_followup.batch_failed` | info, warn, error | `eventId`, `order`, `item`, `attempt`, `code` (só o código do erro); nunca o link | `server/application/erpFollowupWorker.ts`, `server/index.ts`. Significado em [monitoramento](../07-infraestrutura-implantacao/monitoramento.md) |
 
 Retenção, rotação, centralização e proteção dos logs não são tratadas pela aplicação (Pendente de validação). Ver [monitoramento](../07-infraestrutura-implantacao/monitoramento.md).
 
 ### 15.2 Quem autorizou o quê
 
 - A tabela `sacp.authorizations` registra, por item, o percentual vigente, o responsável (`responsible_user_id`, `responsible_name`) e a data (`created_at`, UTC). Evidência: `sql/migrations/001_create_sacp_schema.sql`, `server/infra/reptecRepository.ts`.
-- Na substituição, o registro é atualizado: percentual, responsável e `created_at` anteriores são sobrescritos ([RN-012](../02-requisitos/regras-negocio.md)). Não há tabela de histórico de autorizações; o log `authorization.saved` registra usuário, pedido e quantidades, mas não os percentuais.
+- Na substituição, o registro é atualizado: percentual, responsável e `created_at` anteriores são sobrescritos ([RN-012](../02-requisitos/regras-negocio.md)). O log `authorization.saved` registra usuário, pedido e quantidades, mas não os percentuais.
+- Com `ERP_FOLLOWUP_ENABLED=true`, cada confirmação também gera um evento imutável em `sacp.authorization_events` (retrato da linha, percentual, percentual anterior, quem confirmou e quando), na mesma transação. A aplicação nunca altera esse histórico; a revogação do link é feita pelo SSMS. Com a chave desligada (padrão), não há histórico de autorizações. Decisão: [ADR-015](../04-arquitetura/adr/adr-015-acompanhamento-no-cigam-com-outbox-e-link-publico.md).
 - Mudanças de acesso (cadastro e alteração de usuários) são registradas em `dbo.ACESSO_Historico` pelas procedures. Evidência: `sql/migrations/002_acesso_usuario_sistema.sql`, `sql/migrations/003_acesso_gestao_usuarios.sql`.
 
 ## 16. Menor privilégio no banco de dados
 
 **Classificação:** Pendente de validação.
 
-- A conexão CIGAM é usada somente para leitura pelo código (consultas `SELECT` em `FAPEDIDO`, `GEEMPRES`, `FAITEMPE`, `ESMATERI` e `GEUSUARI`), conforme [RN-016](../02-requisitos/regras-negocio.md). Evidência: `server/infra/cigamRepository.ts`, `server/infra/cigamUserDirectory.ts`. O `.env.example` indica um usuário somente leitura para o CIGAM.
+- A conexão CIGAM é usada pelo código para consultas `SELECT` em `FAPEDIDO`, `GEEMPRES`, `FAITEMPE`, `ESMATERI` e `GEUSUARI`, conforme [RN-016](../02-requisitos/regras-negocio.md). A única escrita é o `INSERT` do acompanhamento em `dbo.GEACOMP`, só com `ERP_FOLLOWUP_ENABLED=true`, pela mesma conexão e pelo mesmo usuário (salvo `CIGAM_WRITE_DB_*`). Evidência: `server/infra/cigamRepository.ts`, `server/infra/cigamUserDirectory.ts`, `server/infra/cigamFollowupWriter.ts`.
+- **Permissão excessiva no Cigam:** em 2026-12-15, a consulta `fn_my_permissions` mostrou que o usuário de banco do SACP tem `CONTROL` na `dbo.GEACOMP`, em produção e em homologação. O necessário é `SELECT` nas tabelas lidas e `INSERT` na `GEACOMP`, sem papéis amplos como `db_datawriter` ou `db_owner`. Como a mesma credencial faz todas as consultas do SACP ao Cigam, um vazamento dela permitiria alterar ou apagar acompanhamentos. Redução da permissão: Pendente de validação com o DBA.
 - A leitura de usuários do Cigam seleciona apenas código, usuário e nome, nunca senha. Evidência: `server/infra/cigamUserDirectory.ts`, teste correspondente.
 - O `README.md` e o cabeçalho de `sql/migrations/002_acesso_usuario_sistema.sql` recomendam que o usuário de banco do SACP receba apenas `SELECT` na visão `dbo.ACESSO_vw_SACP`, `EXECUTE` nas procedures `dbo.ACESSO_sp_*` e acesso a `sacp.authorizations`. A migration 003 concede `EXECUTE` às procedures para o usuário informado.
 - Se os usuários de banco efetivamente configurados seguem essa recomendação é Pendente de validação (responsável: DBA).
@@ -346,7 +357,7 @@ Retenção, rotação, centralização e proteção dos logs não são tratadas 
 |---|---|---|---|---|
 | Código, nome, login e tipo de acesso do usuário | Usuários do SACP | API de login do Cigam | Cookie de sessão (assinado, não cifrado) | `server/infra/session.ts`, `server/domain/roles.ts` |
 | Senha Cigam | Usuários do SACP | Digitada na tela | Somente em trânsito, repassada ao Cigam; não armazenada nem registrada em log | `server/application/login.ts`, `server/application/authorizeItems.ts` |
-| Código e nome do responsável pela autorização | Usuários autorizadores | Sessão | `sacp.authorizations` (`responsible_user_id`, `responsible_name`) | `server/infra/reptecRepository.ts` |
+| Código e nome do responsável pela autorização | Usuários autorizadores | Sessão | `sacp.authorizations` (`responsible_user_id`, `responsible_name`); com a chave ligada, também `sacp.authorization_events`. O nome aparece no link público ("Lançada por") e no `Historico` da `GEACOMP`; o código não é exposto no link | `server/infra/reptecRepository.ts`, `server/application/publicCommissionView.ts` |
 | Código e nome do cliente | Clientes do pedido; podem incluir pessoas físicas (Pendente de validação) | CIGAM (`GEEMPRES`) | `sacp.authorizations`; telas e XLSX | `server/infra/cigamRepository.ts`, `server/infra/reptecRepository.ts` |
 | Código e nome do representante | Representantes comerciais; podem ser pessoas físicas (Pendente de validação) | CIGAM (`GEEMPRES`) | `sacp.authorizations`; telas e XLSX | idem |
 | Percentual de comissão por item | Vinculado ao representante | Usuário autorizador | `sacp.authorizations` | idem |
@@ -370,11 +381,61 @@ Retenção, rotação, centralização e proteção dos logs não são tratadas 
 - Atendimento aos direitos dos titulares (acesso, correção, eliminação).
 - Existência de clientes ou representantes pessoas físicas na base.
 
-## 18. Ambiente de desenvolvimento na rede local
+## 18. Link público da comissão e acompanhamento no Cigam
+
+**Classificação:** Parcialmente implementado (controles no código; publicação externa, proxy e permissões dependem de configuração externa). Só existe com `ERP_FOLLOWUP_ENABLED=true`, que é `false` por padrão. Desenho completo: [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md). Decisão: [ADR-015](../04-arquitetura/adr/adr-015-acompanhamento-no-cigam-com-outbox-e-link-publico.md).
+
+### 18.1 Rota pública sem login
+
+A página `/comissao/` e a rota `POST /api/public/commission-view` não exigem login: pela decisão do negócio de 2026-12-14, quem chega ao link já passou pelo controle de acesso do Cigam. Quem tiver o link, porém, vê a linha sem nenhum outro controle.
+
+| Ameaça | Mitigação | Evidência |
+|---|---|---|
+| Exposição de dados comerciais (cliente, representante, material, valor, percentual e nome de quem lançou) a quem obtiver o link | Cada link mostra **só a sua linha**; o código do usuário que confirmou (`responsible_user_id`) não é devolvido; revogação individual ou geral | `server/application/publicCommissionView.ts` (`toPublicView`) |
+| Adivinhação ou varredura de tokens | Token de 256 bits; 30 tokens inválidos e 300 consultas por IP a cada 15 min; limite de requisições na borda (proxy) | `server/application/linkToken.ts`, `server/app.ts` |
+| Descobrir se um token existe ou foi revogado | Mesmo `404` "Link inválido ou indisponível." para token malformado, inexistente ou revogado | `server/application/publicCommissionView.ts` |
+| Vazamento do token por URL, `Referer`, cache ou indexação | Token no fragmento (`#`), enviado no corpo do `POST`; `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, `X-Robots-Tag: noindex` | `server/http/routes.ts`, `server/http/middlewares.ts` (`securityHeaders`), `src/screens/PublicCommissionScreen.tsx` |
+| Exposição das demais rotas da API para fora da rede | Proxy num vhost próprio, que libera só `/comissao/`, seus `/assets/` e `POST /api/public/commission-view`; o resto continua só na rede interna | [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md), seção 8. Configuração: Pendente de validação |
+| Bloqueio de leitores legítimos por um atacante | Limite de falhas separado do teto de uso; controle principal de volume no proxy | `server/http/routes.ts` |
+| Emergência (vazamento em massa) | Desligar `ERP_FOLLOWUP_ENABLED` faz a rota responder 404 sem consultar o banco; revogação geral por SQL | `server/http/routes.ts`, [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md), seção 6 |
+
+**Risco residual:**
+
+- O link completo fica em claro no Cigam (`GEACOMP.Historico` e `GEACOMP.Sharepoint`) e, até o envio, na fila `sacp.erp_followups` do REPTEC (depois de 20 tentativas sem sucesso, permanece na fila para reenvio manual). Quem lê essas tabelas fora da tela do Cigam vê links válidos. Quem tem esse acesso: Pendente de validação (DBA / suporte do ERP).
+- O link não expira; só deixa de valer por revogação.
+- A trigger `GDI_GEACOMP_BIDM_FA_ACOMPANHAMENTO_CRM` sincroniza a `GEACOMP` com o CRM: se o link sai do Cigam por esse caminho é Pendente de validação com o suporte do ERP.
+- Os limites por IP ficam em memória, por instância (seção 12).
+
+### 18.2 Gestão do token
+
+| Aspecto | Comportamento | Evidência |
+|---|---|---|
+| Geração | 32 bytes aleatórios (256 bits) de `randomBytes`, em base64url, um por confirmação | `server/application/linkToken.ts` (`newLinkToken`) |
+| Armazenamento | Só o SHA-256 do token (`link_token_hash`, único) em `sacp.authorization_events`. O link em claro fica apenas na fila até o envio e no Cigam | `linkToken.ts` (`hashLinkToken`), `server/infra/followupQueueRepository.ts` (`markSent` apaga o link) |
+| Transporte | No fragmento da URL (`/comissao/#<token>`), que o navegador não envia ao servidor; a página manda o token no corpo do `POST` | `src/screens/PublicCommissionScreen.tsx`, `server/http/routes.ts` |
+| Validação | Formato conferido antes da consulta; a busca é pelo hash | `publicCommissionView.ts` (`isLinkToken`) |
+| Revogação | `link_revoked_at` em `sacp.authorization_events`, pelo SSMS (individual ou de todos); a aplicação não altera o histórico | [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md), seção 6 |
+| Log | O token e o link nunca vão para o log. Os eventos `public_link.*` registram só `requestId` e `ip`; os `erp_followup.*`, só identificadores do evento e do item e o código do erro | `server/http/routes.ts`, `server/application/erpFollowupWorker.ts` |
+
+### 18.3 Configuração exigida com a chave ligada
+
+- **`TRUST_PROXY`** é obrigatório em produção com `ERP_FOLLOWUP_ENABLED=true`: sem ele, a API não inicia, porque os limites por IP dependem do IP real do cliente. O proxy deve sobrescrever o `X-Forwarded-For`.
+- **`PUBLIC_LINK_BASE_URL`** é obrigatório com a chave ligada, em qualquer ambiente, e precisa usar `https` em produção; caso contrário, a API não inicia. HSTS no proxy.
+- `CIGAM_WRITE_DB_USER` sem `CIGAM_WRITE_DB_PASSWORD` é recusado, para não herdar a senha de outro usuário.
+- Evidência: `server/config/env.ts` (`loadConfig`). Variáveis: [configuração](../07-infraestrutura-implantacao/configuracao.md).
+
+### 18.4 Escrita no Cigam
+
+- Só `INSERT` em `dbo.GEACOMP`, parametrizado, protegido por `IF NOT EXISTS` (mesmo cliente, pedido, item, tipo e link). Evidência: `server/infra/cigamFollowupWriter.ts`.
+- Os textos vindos do ERP ficam numa linha só e são cortados para caber nas colunas. Evidência: `server/domain/followup.ts`.
+- A permissão efetiva do usuário na `GEACOMP` (`CONTROL`) é maior que a necessária (seção 16).
+- A gravação real na `GEACOMP` não foi testada: Pendente de validação.
+
+## 19. Ambiente de desenvolvimento na rede local
 
 `npm run dev:lan` libera o acesso pela rede local apenas em modo de desenvolvimento: tráfego HTTP sem criptografia, inclusive da senha Cigam, e cookie sem `Secure` (Confirmado; documentado no `README.md`). A API escuta só em `127.0.0.1` e recebe as requisições pelo proxy do Vite, com `TRUST_PROXY=loopback`; o Vite aceita, por nome, apenas os hosts listados. Evidência: `scripts/dev.mjs`, `vite.config.ts`. Esse modo não é adequado para uso permanente.
 
-## 19. Recomendações
+## 20. Recomendações
 
 Recomendações em alto nível, sem prioridade nem prazo definidos (Pendente de validação):
 
@@ -388,13 +449,15 @@ Recomendações em alto nível, sem prioridade nem prazo definidos (Pendente de 
 8. Definir política de retenção e proteção dos logs e dos dados persistidos, e concluir a avaliação de LGPD com a área responsável.
 9. Incluir verificação periódica de vulnerabilidades em dependências no fluxo de qualidade ([estratégia de testes](../06-qualidade-testes/estrategia-testes.md)).
 10. Revisar dados de teste para usar apenas identificadores fictícios.
+11. Antes de ligar `ERP_FOLLOWUP_ENABLED` em produção: reduzir a permissão do usuário do Cigam na `GEACOMP` a `INSERT`, publicar `/comissao/` num vhost próprio com HTTPS, HSTS e limite na borda, e confirmar com o DBA e o suporte do ERP quem lê a `GEACOMP` fora da tela do Cigam e o efeito da trigger de CRM.
 
-## 20. Documentos relacionados
+## 21. Documentos relacionados
 
 - [Arquitetura](../04-arquitetura/arquitetura.md)
 - [API](../04-arquitetura/api.md)
 - [Banco de dados](../04-arquitetura/banco-dados.md)
 - [Integrações](../04-arquitetura/integracoes.md)
+- [Acompanhamento no Cigam e link público](../04-arquitetura/acompanhamento-cigam.md)
 - [Requisitos não funcionais](../02-requisitos/requisitos-nao-funcionais.md)
 - [Regras de negócio](../02-requisitos/regras-negocio.md)
 - [Configuração](../07-infraestrutura-implantacao/configuracao.md)

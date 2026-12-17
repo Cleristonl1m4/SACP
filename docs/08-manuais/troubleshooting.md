@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Troubleshooting (diagnóstico de problemas) |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -22,6 +22,7 @@
 8. [Bancos de dados e health check](#8-bancos-de-dados-e-health-check)
 9. [Rede local, portas e firewall](#9-rede-local-portas-e-firewall)
 10. [Erros genéricos da API](#10-erros-genéricos-da-api)
+11. [Acompanhamento no Cigam e link público](#11-acompanhamento-no-cigam-e-link-público)
 
 Siglas: API (Application Programming Interface), HTTP/HTTPS (protocolo web sem e com criptografia), LAN (rede local), TLS (Transport Layer Security), NTP (Network Time Protocol), XLSX (planilha do Excel).
 
@@ -43,6 +44,7 @@ Toda resposta de erro da API tem o formato `{ "error": "<mensagem>", "code": "<C
 | Log `config.warning` "SESSION_SECRET ausente ou curto" (desenvolvimento) | Segredo ausente ou com menos de 32 caracteres | A API usa um segredo aleatório e as sessões caem a cada reinício. Definir `SESSION_SECRET` | `server/config/env.ts` |
 | Log `config.warning` "CIGAM_LOGIN_URL não configurada" | Variável ausente em desenvolvimento | O login responderá 503. Definir a variável | `server/config/env.ts` |
 | Log `config.warning` sobre `encrypt=false` ou `trustServerCertificate=true` | TLS dos bancos desligado ou sem validação de certificado em produção | Ajustar `*_DB_ENCRYPT=true` e `*_DB_TRUST_SERVER_CERTIFICATE=false` | `server/config/env.ts` |
+| A API não inicia e mostra "Configuração inválida do acompanhamento no Cigam. Ajuste: …" | Com `ERP_FOLLOWUP_ENABLED=true`, configuração incompleta (vale em qualquer ambiente) | Ver [seção 11.4](#114-a-api-não-inicia-por-configuração-do-acompanhamento) | `server/config/env.ts` |
 | A API encerra logo ao iniciar com erro de endereço em uso (`EADDRINUSE`) | Outro processo já usa a porta (padrão 3001) | No Windows: `Get-NetTCPConnection -LocalPort 3001` para achar o processo. Encerrar o processo antigo ou mudar `API_PORT` (e `API_PROXY_TARGET` no desenvolvimento). Inferido: `server/index.ts` não trata esse erro | `server/index.ts` |
 
 ## 3. Login e sessão
@@ -88,11 +90,14 @@ Evidência: `server/http/middlewares.ts` (`createAuth`), `server/application/acc
 |---|---|---|---|
 | 403 "O perfil Consulta tem acesso apenas ao relatório de comissões." | Usuário com perfil Consulta | Comportamento esperado; mudar o perfil, se for o caso | `server/http/middlewares.ts` (`orderReader`) |
 | Pedido não aparece na lista | Fora do período (padrão: semana corrente); sem item com `Controle` elegível; cliente `101`; número com prefixo `CT`; material inexistente em `ESMATERI`; limite atingido | Buscar pelo número (ignora o período); conferir as regras RN-001 a RN-006 em [regras-negocio.md](../02-requisitos/regras-negocio.md) | `server/infra/cigamRepository.ts`, `server/domain/eligibility.ts` |
+| Autorizador não vê pedidos, os filtros de período, representante e cliente, nem o relatório | Comportamento esperado (RN-028) | Digitar o número completo do pedido; lista, filtros e relatório são do Administrador |
+| Autorizador não encontra o pedido digitando parte do número | A busca do Autorizador é pelo número completo | Digitar o número inteiro |
 | Aviso de lista limitada | Mais de 1.000 pedidos no período, ou mais de 100 na busca por número | Reduzir o período ou usar filtros | `server/domain/eligibility.ts` |
 | 400 com mensagem sobre datas ("formato AAAA-MM-DD", "entre 2000 e 2100", "data inicial…", "no máximo 366 dias") | Período inválido | Corrigir o período | `server/application/period.ts` |
 | 400 "O filtro de … deve ter no máximo … caracteres." | Filtro longo demais | Encurtar o filtro | `server/application/listOrders.ts` |
 | 400 "Número do pedido inválido." | Número fora do formato aceito | Conferir o número | `server/application/getOrderItems.ts` |
 | Pedido exibido com dados que depois mudam | A listagem lê com `NOLOCK` e pode mostrar uma alteração ainda não gravada no Cigam | Comportamento aceito; a confirmação relê dados gravados | `server/infra/cigamRepository.ts` |
+| Item aparece repetido no pedido | Linhas adicionais do mesmo item na `FAITEMPE` (`Sequencia_dia` 1, 2…). Corrigido em 2026-12-15 | Ver seção 11.6 | `server/infra/cigamRepository.ts` (`ELIGIBLE_ITEM_SQL`) |
 | 500 "Erro interno do servidor." na pesquisa | Falha de acesso ao CIGAM (esses erros não são convertidos em 503) | Verificar `GET /api/health` e o log `request.failed` (Inferido pelo código) | `server/infra/cigamRepository.ts`, `server/http/errorHandler.ts` |
 
 ## 5. Confirmação de comissão
@@ -105,8 +110,8 @@ Evidência: `server/http/middlewares.ts` (`createAuth`), `server/application/acc
 | 401 `IDENTITY_MISMATCH` | "A autenticação não corresponde ao usuário conectado." | O Cigam autenticou outro usuário | Sair e entrar com o próprio usuário | `server/application/authorizeItems.ts` |
 | 403 `FORBIDDEN` | "Este usuário não possui permissão para liberar comissões." | Perfil rebaixado ou acesso revogado após o login | Verificar o cadastro | `server/application/authorizeItems.ts` |
 | 403 `FORBIDDEN` | "Apenas autorizadores e administradores podem registrar autorizações." | Perfil Consulta | Comportamento esperado | `server/http/middlewares.ts` |
-| 400 `VALIDATION_ERROR` | "Um ou mais itens não existem ou não estão elegíveis no CIGAM." | O item mudou no Cigam, deixou de ser elegível ou é de pedido excluído | Reabrir o pedido e conferir | `server/application/authorizeItems.ts` |
-| 409 `REPLACEMENT_REQUIRED` | "Este pedido já possui autorização para um ou mais itens." | Já existe autorização vigente | Confirmar a substituição na tela (nova digitação da senha) | `server/application/authorizeItems.ts` |
+| 400 `VALIDATION_ERROR` | "Um ou mais itens não existem ou não estão elegíveis no CIGAM." | O item mudou no Cigam, deixou de ser elegível ou é de pedido excluído. Até 2026-12-15, também acontecia com itens que tinham mais de uma linha na `FAITEMPE` (corrigido; ver seção 11.6) | Reabrir o pedido e conferir | `server/application/authorizeItems.ts` |
+| 409 `REPLACEMENT_REQUIRED` | "Este pedido já possui autorização para um ou mais itens." | Outro usuário autorizou o item depois que a tela foi carregada (a tela já avisa antes da senha nos demais casos) | Conferir o aviso que reaparece no modal e confirmar a substituição com a senha | `server/application/authorizeItems.ts` |
 | 502 `UPSTREAM_ERROR` | Mensagens de conexão com a API Cigam | API de login do Cigam indisponível | Ver seção 3 | `server/infra/cigamAuthClient.ts` |
 | 500 `INTERNAL_ERROR` | "Erro interno do servidor." | Falha no CIGAM ou no REPTEC durante a gravação, inclusive deadlock ou tempo limite (por exemplo, um registro do pedido travado por uma tela do Cigam aberta). Nada é gravado: a transação é desfeita | Tentar de novo; persistindo, ver log `request.failed` e bloqueios no SQL Server (Inferido pelo código) | `server/infra/reptecRepository.ts`, `server/infra/cigamRepository.ts` |
 
@@ -178,3 +183,72 @@ Válido para `npm run dev:lan` (desenvolvimento em rede local, HTTP sem criptogr
 | 500 `INTERNAL_ERROR` | "Erro interno do servidor." | Erro não previsto | Procurar o `requestId` no log `request.failed` |
 
 Evidência: `server/http/errorHandler.ts`, `server/app.ts` (`express.json({ limit: '64kb' })`).
+
+## 11. Acompanhamento no Cigam e link público
+
+Desenho, SQL de reenvio e revogação e configuração: [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md). Procedimentos do administrador: [manual-administrador.md](manual-administrador.md#9-acompanhamento-no-cigam-e-link-público). Em 2026-12-15, o acompanhamento está **desligado por padrão** e a gravação real na `GEACOMP` ainda não foi conferida.
+
+### 11.1 O acompanhamento não aparece no Cigam
+
+| Causa | Como reconhecer | Ação |
+|---|---|---|
+| Chave desligada | Sem o evento `erp_followup.enabled` no log da subida; nenhuma linha nova em `sacp.erp_followups` | Esperado enquanto o recurso não for homologado. Para ligar, ver o manual do administrador, seção 9.1 |
+| API não reiniciada depois de mudar a configuração | `.env` com `ERP_FOLLOWUP_ENABLED=true`, mas sem `erp_followup.enabled` no log desde a mudança | Reiniciar a API: a chave só é lida na subida |
+| Envio ainda não chegou à vez | Linha `pending` com `next_attempt_at` no futuro | Aguardar o próximo lote (`ERP_FOLLOWUP_INTERVAL_MS`, padrão 60 s) ou a próxima tentativa (1 min, 5 min, 15 min, 1 h e depois 6 h) |
+| Erro no Cigam (conexão, tempo, permissão, trigger) | Linha `pending` com `attempts` > 0 e `last_error`; log `erp_followup.retry` | Corrigir a causa pelo código em `last_error` (por exemplo, permissão de `INSERT` em `dbo.GEACOMP`). O envio continua sozinho |
+| Falha definitiva | Linha `failed`; log `erp_followup.gave_up` (20 tentativas) ou `erp_followup.invalid` (dado que não cabe no Cigam, por exemplo `INVALID_USER_CODE`) | Corrigir a causa e reenviar com o SQL da seção 5 de [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md). Dado inválido falha de novo no reenvio |
+| Lote inteiro falhando | Log `erp_followup.batch_failed` ou `erp_followup.queue_update_failed` | Verificar o acesso ao REPTEC (`GET /api/health`) e a migração 004 |
+
+Consultas de conferência no REPTEC (somente leitura):
+
+```sql
+SELECT status, COUNT(*) AS itens FROM sacp.erp_followups GROUP BY status;
+
+SELECT f.status, f.attempts, f.next_attempt_at, f.last_error, e.order_number, e.item_sequence, e.confirmed_at
+FROM sacp.erp_followups f
+JOIN sacp.authorization_events e ON e.id = f.event_id
+WHERE e.order_number = '<pedido>';
+```
+
+Os logs `erp_followup.*` trazem só códigos de erro, sem dados do pedido nem o link.
+
+### 11.2 "Link inválido ou indisponível"
+
+A API responde o mesmo `404` `NOT_FOUND` ("Link inválido ou indisponível.") em todos estes casos, de propósito (`server/http/routes.ts`):
+
+| Causa | Ação |
+|---|---|
+| Endereço incompleto (o token, depois de `#`, foi cortado ao copiar) | Abrir o link de novo a partir do acompanhamento no Cigam, com o endereço completo |
+| Link revogado (`link_revoked_at` preenchido) | Esperado. Conferir em `sacp.authorization_events` |
+| Acompanhamento desligado | Com `ERP_FOLLOWUP_ENABLED=false`, todos os links respondem 404, sem consultar o banco |
+| Token inexistente (link de outro ambiente, por exemplo, homologação × produção) | Conferir se o link foi gerado pelo mesmo ambiente e banco REPTEC |
+
+### 11.3 Erro 429 no link
+
+| Status / `code` | Mensagem | Causa | Ação |
+|---|---|---|---|
+| 429 `RATE_LIMITED` | Página: "Não foi possível carregar a comissão" / "Muitas consultas em pouco tempo…" | Mais de 30 tokens inválidos ou mais de 300 consultas do mesmo IP em 15 minutos | Aguardar o tempo de `Retry-After`. Log `public_link.rate_limited`. Muitos usuários bloqueados juntos: conferir `TRUST_PROXY` e se o proxy repassa o IP real (`X-Forwarded-For`); sem isso, todos chegam com o mesmo IP |
+
+### 11.4 A API não inicia por configuração do acompanhamento
+
+Mensagem: "Configuração inválida do acompanhamento no Cigam. Ajuste: …", seguida dos itens abaixo. Só ocorre com `ERP_FOLLOWUP_ENABLED=true` (`server/config/env.ts`).
+
+| Item da mensagem | Causa | Ação |
+|---|---|---|
+| `PUBLIC_LINK_BASE_URL (URL válida) com ERP_FOLLOWUP_ENABLED=true` | Endereço público ausente ou inválido | Definir o endereço onde `/comissao/` é publicado |
+| `PUBLIC_LINK_BASE_URL deve usar https em produção` | `http` com `NODE_ENV=production` | Usar `https` |
+| `TRUST_PROXY (a página pública fica atrás do proxy reverso)` | Produção sem `TRUST_PROXY` | Definir o número de saltos do proxy, `loopback` ou sub-redes ([configuracao.md](../07-infraestrutura-implantacao/configuracao.md)) |
+| `ERP_FOLLOWUP_CAMPO26 deve ter exatamente 1 caractere` | Valor com mais de 1 caractere | Corrigir (vazio volta ao padrão, um espaço). O valor correto depende do suporte do ERP |
+| `CIGAM_WRITE_DB_PASSWORD (obrigatória com CIGAM_WRITE_DB_USER)` | Usuário próprio de gravação sem senha própria | Definir a senha desse usuário ou remover `CIGAM_WRITE_DB_USER` para usar a conexão do Cigam |
+
+### 11.5 Itens na confirmação
+
+Com o acompanhamento ligado, a confirmação grava também o histórico e a fila na mesma transação. Uma falha nessa gravação aparece como os demais erros de gravação (500, seção 5), e nada é gravado (Inferido pelo código). Uma falha do Cigam no envio **não** afeta a confirmação: a comissão fica salva e o envio tenta de novo depois.
+
+### 11.6 Item repetido ou "Um ou mais itens não existem ou não estão elegíveis no CIGAM."
+
+**Corrigido em 2026-12-15.** A `FAITEMPE` guarda mais de uma linha por item (`Sequencia_dia` 0, 1…). O SACP mostrava o item repetido e a confirmação desses itens falhava com essa mensagem. Agora a lista de pedidos, os itens e a confirmação leem só a linha `Sequencia_dia = 0` (`ELIGIBLE_ITEM_SQL` em `server/infra/cigamRepository.ts`).
+
+- Se um item ainda aparecer repetido, confira se a API em execução tem a correção (versão implantada e reinício).
+- Se a mensagem continuar para um item que aparece uma vez, a causa é outra: item alterado no Cigam, fora dos controles elegíveis ou de pedido excluído (seção 5).
+- Que a linha `0` é a principal foi deduzido dos dados: Pendente de validação com o suporte do ERP.

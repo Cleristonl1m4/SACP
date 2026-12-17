@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Estratégia de testes |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -55,13 +55,15 @@ Distribuição na última execução (ver [resultados-testes.md](resultados-test
 
 | Área | Arquivos | Testes |
 |---|---|---|
-| `server/domain` | 1 | 29 |
-| `server/application` | 5 | 67 |
-| `server/config` | 1 | 11 |
-| `server/http` | 2 | 60 |
-| `server/infra` | 6 | 52 |
-| `src/lib` | 8 | 67 |
-| **Total** | **23** | **286** |
+| `server/domain` | 2 | 36 |
+| `server/application` | 7 | 81 |
+| `server/config` | 1 | 18 |
+| `server/http` | 2 | 67 |
+| `server/infra` | 7 | 54 |
+| `src/lib` | 9 | 71 |
+| **Total** | **28** | **327** |
+
+Valores da execução de 2026-12-15. Na de 2026-12-11 eram 23 arquivos e 286 testes.
 
 ## 4. Tipos de teste existentes
 
@@ -72,9 +74,35 @@ Distribuição na última execução (ver [resultados-testes.md](resultados-test
 | Unitário de configuração | Validação de variáveis de ambiente em desenvolvimento e produção | `server/config/env.test.ts` |
 | Unitário de infraestrutura | Sessão HMAC, cliente de login Cigam, geração de XLSX, repetição em deadlock, SQL e mapeamento de erros dos repositórios | `server/infra/*.test.ts` |
 | Integração HTTP | Aplicação Express completa (`createApp`) com fakes, via supertest: rotas, middlewares, códigos de status, cookies, headers, rate limit, auditoria de negações | `server/http/app.test.ts`, `server/http/rateLimit.test.ts` |
-| Unitário de frontend (lógica) | Funções puras de `src/lib`: formatação, paginação, percentual, relatório, perfis, usuários | `src/lib/*.test.ts` |
+| Unitário de frontend (lógica) | Funções puras de `src/lib`: formatação, paginação, percentual, relatório, perfis, usuários, leitura do token do link público | `src/lib/*.test.ts` |
 
 Mapeamento detalhado para requisitos e regras: [casos-teste.md](casos-teste.md).
+
+### 4.1 Acompanhamento no Cigam e link público
+
+O acompanhamento no Cigam e o link público da comissão ([acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md)) são testados com dublês, como o resto do sistema (CT-061 a CT-066 em [casos-teste.md](casos-teste.md#10-acompanhamento-no-cigam-link-público-e-itens-repetidos)):
+
+| O que se verifica | Arquivo |
+|---|---|
+| Textos do assunto e do histórico, data e hora de Brasília, tamanhos das colunas da `GEACOMP`, link com o token no fragmento | `server/domain/followup.test.ts` |
+| Evento, link e fila gravados na confirmação, com o percentual anterior; nada gravado com a chave desligada ou num conflito | `server/application/authorizeItems.test.ts` |
+| Envio em lote: registro montado, enviado, nova tentativa com espera crescente, falha definitiva e dado inválido | `server/application/erpFollowupWorker.test.ts` |
+| Variáveis `ERP_FOLLOWUP_*`, `PUBLIC_LINK_BASE_URL`, `TRUST_PROXY` e `CIGAM_WRITE_DB_*` | `server/config/env.test.ts` |
+| Rota pública `POST /api/public/commission-view`: linha do token, 404 genérico, chave desligada, comissão substituída, limites por IP, token fora do log | `server/http/app.test.ts` |
+| Página pública: leitura do token e chamada sem cookie | `src/lib/publicCommission.test.ts` |
+| Filtro da linha principal do item (`Sequencia_dia = 0`) no SQL do Cigam | `server/infra/cigamRepository.test.ts` (CT-067) |
+
+Nenhum teste automatizado grava na `GEACOMP`. A gravação real é verificada por um **teste manual de homologação**, ainda não executado:
+
+1. Aplicar a migração 004 no REPTEC do ambiente de teste e conferir com o script de verificação.
+2. Rodar a API fora de produção (ou com `CIGAM_DB_NAME=CIGAM_HOMOLOG`), para que leitura e gravação usem o banco de homologação do Cigam, com `ERP_FOLLOWUP_ENABLED=true` e um `PUBLIC_LINK_BASE_URL` de teste.
+3. Confirmar um item e verificar que a fila (`sacp.erp_followups`) passa a `sent`.
+4. Conferir o acompanhamento do item na tela do Cigam: assunto, histórico e link.
+5. Abrir o link e conferir a página pública.
+6. Confirmar o mesmo item com outro percentual e conferir o "alterada de X% para Y%" e o aviso "Comissão substituída" no link antigo.
+7. Registrar o efeito da trigger de sincronismo com o CRM, com o suporte do ERP.
+
+Roteiro completo em [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md), seção 8.
 
 ## 5. O que não existe
 
@@ -122,6 +150,10 @@ Registradas durante o desenvolvimento; não há roteiro formal nem evidência an
 | Aplicação das migrations nos ambientes | Pendente de validação | Feita pelo DBA ou responsável; sem controle automático de versão de schema |
 | Funcionamento em dispositivo iOS real | Pendente de validação | — |
 | Abertura do XLSX no Microsoft Excel | Pendente de validação | — |
+| Página pública da comissão (`/comissao/`) em 320, 360, 375 e 412 px e no desktop, com dados fictícios | Confirmado (2026-12-15) | Sem rolagem horizontal; sem evidência anexada |
+| Migração 004 aplicada no REPTEC (tabelas, índices e constraints) | Confirmado (2026-12-15) | Ambiente e data da aplicação não registrados |
+| Gravação real do acompanhamento na `GEACOMP` (teste de homologação da seção 4.1) | Pendente de validação | Não executada; o acompanhamento só foi configurado em teste local |
+| Item com linha repetida na `FAITEMPE` exibido uma vez e confirmado no Cigam real | Pendente de validação | Coberto só pelo texto do SQL (CT-067) |
 
 ## 8. Lacunas
 
@@ -133,6 +165,8 @@ Registradas durante o desenvolvimento; não há roteiro formal nem evidência an
 6. Sem verificação automatizada de compatibilidade com a API real de login do Cigam (contrato).
 7. Sem testes de desempenho das consultas no ERP e no relatório.
 8. Validações manuais sem roteiro nem evidência registrada.
+9. A gravação na `GEACOMP` (`server/infra/cigamFollowupWriter.ts`) e a reserva do lote na fila (`server/infra/followupQueueRepository.ts`) não têm teste automatizado contra banco; dependem do teste de homologação da seção 4.1.
+10. A página pública (`src/screens/PublicCommissionScreen.tsx`) não tem teste de componente: estados "Comissão substituída", "Link inválido ou indisponível" e erro dependem de verificação manual.
 
 ## 9. Recomendações
 
@@ -145,6 +179,7 @@ Recomendações sem prioridade, prazo ou meta numérica definidos (Pendente de v
 - Executar as consultas de negócio contra uma base de homologação com dados conhecidos e registrar o resultado.
 - Incluir auditoria de dependências no fluxo de verificação.
 - Caso seja criado um pipeline de CI, executar `npm run check` a cada alteração.
+- Executar e registrar o teste de homologação da `GEACOMP` (seção 4.1) antes de ligar o acompanhamento em produção.
 
 ## 10. Documentos relacionados
 
@@ -156,3 +191,4 @@ Recomendações sem prioridade, prazo ou meta numérica definidos (Pendente de v
 - [Matriz de rastreabilidade](../02-requisitos/matriz-rastreabilidade.md)
 - [Manual do desenvolvedor](../08-manuais/manual-desenvolvedor.md)
 - [Segurança](../05-seguranca/seguranca.md)
+- [Acompanhamento no Cigam e link público](../04-arquitetura/acompanhamento-cigam.md)

@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Casos de teste |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -21,6 +21,7 @@
 7. [Casos manuais](#7-casos-manuais)
 8. [Requisitos e regras sem cobertura automatizada](#8-requisitos-e-regras-sem-cobertura-automatizada)
 9. [Resumo por requisito](#9-resumo-por-requisito)
+10. [Acompanhamento no Cigam, link público e itens repetidos](#10-acompanhamento-no-cigam-link-público-e-itens-repetidos)
 
 ## 1. Objetivo e convenções
 
@@ -30,7 +31,7 @@ Convenções:
 
 - Cada caso automatizado corresponde a um bloco `describe` (formato `arquivo › describe`). Blocos grandes foram divididos por tema; os testes (`it`) incluídos são citados no cenário.
 - **Pré-condição** dos casos automatizados: dependências instaladas; dublês em memória de `server/test/fakes.ts` (sem banco real e sem API do Cigam), salvo indicação.
-- **Resultado obtido** e **Status** dos casos automatizados vêm da execução de `npm run check` e `npx vitest run` em 2026-12-11 (ver [resultados-testes.md](resultados-testes.md)).
+- **Resultado obtido** e **Status** dos casos automatizados CT-001 a CT-060 vêm da execução de `npm run check` e `npx vitest run` em 2026-12-11; os de CT-061 a CT-067, da execução de 2026-12-15 (ver [resultados-testes.md](resultados-testes.md)). Na execução de 2026-12-15 todos os 327 testes passaram, inclusive os dos casos anteriores. Alguns blocos ganharam testes depois de 2026-12-11 (por exemplo, `loadConfig` e `authorizeItems`); as contagens entre parênteses dos casos antigos continuam as de 2026-12-11.
 - Casos ligados apenas a RNF (segurança, confiabilidade) indicam "RNF (segurança)" ou "RNF (confiabilidade)", sem ID, até a consolidação pelo documento de requisitos não funcionais.
 
 Status usados:
@@ -48,7 +49,7 @@ Arquivo: `server/domain/domain.test.ts`.
 | ID | Requisito | Cenário | Pré-condição | Entrada | Resultado esperado | Resultado obtido | Status |
 |---|---|---|---|---|---|---|---|
 | CT-001 | RF-006, RN-009 | `domain.test.ts › percentual`: aceita e rejeita percentuais | — | 0, 100, 2.5, 99.99; 2.555, -1, 100.01, NaN, Infinity, texto, null | Aceita 0 a 100 com até 2 casas; rejeita os demais | Conforme esperado (11/11) | Aprovado |
-| CT-002 | RN-003, RN-005, RN-006 | `domain.test.ts › elegibilidade`: controles elegíveis, cliente 101 e prefixo `CT` | — | Lista de controles; cliente `101` com e sem espaços; pedido `CT012345` | Controles {20, 15, 16, 17, 25, 30, 50}; cliente 101 e prefixo CT excluídos | Conforme esperado (3/3) | Aprovado |
+| CT-002 | RN-003, RN-005, RN-006 | `domain.test.ts › elegibilidade`: controles elegíveis, cliente 101 e prefixo `CT` | — | Lista de controles; cliente `101` com e sem espaços; pedido `CT012345` | Controles {20, 15, 16, 17, 25, 30, 50, 21, 55, 56, 35, 40}; cliente 101 e prefixo CT excluídos | Conforme esperado (3/3) | Aprovado |
 | CT-003 | RN-013, RN-014 | `domain.test.ts › perfis do cadastro de acesso` | — | Perfis Administrador, Autorizador, Consulta; grafia diferente; nome herdado do `prototype` | Mapeamento correto; perfil desconhecido recusado; só Autorizador e Administrador autorizam; chave em maiúsculas sem espaços | Conforme esperado (4/4) | Aprovado |
 | CT-004 | RF-005, RN-007 | `domain.test.ts › validação de pedido e sequência` | — | Números de pedido e sequências válidos e inválidos | Pedido alfanumérico até 20; sequência numérica até 40 | Conforme esperado (2/2) | Aprovado |
 | CT-005 | RF-004, RNF (segurança) | `domain.test.ts › escapeLike` | — | Texto com `%`, `_`, `[` e barra | Curingas escapados | Conforme esperado (1/1) | Aprovado |
@@ -102,6 +103,7 @@ Arquivos: `server/http/app.test.ts` (supertest sobre `createApp`) e `server/http
 | CT-036 | RNF (segurança) | `app.test.ts › http /api/admin` (limites): 60 buscas de pessoas; 60 buscas de usuários do Cigam | Sessão de Administrador | Buscas repetidas | 429 `RATE_LIMITED` após o limite | Conforme esperado (2/2) | Aprovado |
 | CT-037 | RF-003, RN-013 | `app.test.ts › http sessão x mudança de acesso`: mudança após a emissão; desativar e reativar; marco anterior ou dentro da tolerância | Marco `changedAt` no fake | Requisições com sessão existente | 401 `ACCESS_CHANGED` com cookie limpo; sessão antiga invalidada; 200 dentro da tolerância de 30 s | Conforme esperado (3/3) | Aprovado |
 | CT-038 | RNF (segurança) | `rateLimit.test.ts › RateLimiter` e `› normalizeIp`: bloqueio e `Retry-After`; reset; expiração; limpeza; `release`; teto de chaves; IPv4 mapeado; IPv6 /64 | Relógio injetável | Eventos por chave; endereços IP | Comportamento de janela deslizante; normalização de IP | Conforme esperado (8/8) | Aprovado |
+| CT-060 | RF-004, RF-012, RF-013, RN-028 | `app.test.ts › Autorizador: só busca por número…` e `› Administrador também acessa o relatório; Autorizador não (403)…`; `listOrders.test.ts`; `domain.test.ts › perfis`; `src/lib/roles.test.ts` | Sessão de Autorizador | Sem filtros; com período; com representante; com cliente; com número; relatório e XLSX | Sem número: 400 "Informe o número do pedido." sem consultar o Cigam; com número: 200, só o número e em busca exata; relatório e XLSX: 403; Administrador mantém lista, filtros e relatório | Conforme esperado | Aprovado |
 
 ## 6. Casos automatizados — frontend (src/lib)
 
@@ -139,7 +141,7 @@ Fonte: registros da validação durante o desenvolvimento (ver [estratégia de t
 | CT-056 | RF-017 | Health check com banco indisponível | Banco indisponível | `GET /api/health` | 503 com `status: degraded` | Apenas o caminho 200 é testado (CT-033) | Não executado |
 | CT-057 | RN-001, RN-002, RN-004 | Consultas SQL de negócio no CIGAM: período padrão da semana, limites de 1.000 e 100 pedidos, pedido só com item elegível | Base de homologação com dados conhecidos | Pesquisas | Resultados conforme as regras | Verificado apenas via fakes e texto do SQL; sem execução registrada contra base com dados conhecidos | Não executado |
 | CT-058 | RN-008 | Percentual interpretado como comissão final, não acréscimo | — | — | Entendimento confirmado pelo Gestor comercial | Regra semântica; não verificável por teste automatizado | Não executado |
-| CT-059 | RN-016 | Nenhuma escrita no Cigam | Usuário de banco CIGAM somente leitura | Uso normal | Nenhuma escrita possível | Código só lê (CT-012, CT-022); permissão do usuário de banco é Pendente de validação | Não executado |
+| CT-059 | RN-016 | Escrita no Cigam restrita ao acompanhamento (revisto em 2026-12-15) | Usuário de banco do SACP no Cigam com `SELECT` nas tabelas lidas e só `INSERT` em `dbo.GEACOMP` | Uso normal, com `ERP_FOLLOWUP_ENABLED` desligado e ligado | Desligado: nenhuma escrita no Cigam; ligado: só a inclusão do acompanhamento em `dbo.GEACOMP` | No código, a única escrita é `server/infra/cigamFollowupWriter.ts` (CT-062). O usuário de banco tem `CONTROL` na `dbo.GEACOMP` (conferido em 2026-12-15), mais que o necessário: Pendente de validação com o DBA | Não executado |
 
 ## 9. Resumo por requisito
 
@@ -149,11 +151,11 @@ Fonte: registros da validação durante o desenvolvimento (ver [estratégia de t
 | RF-002 | CT-008, CT-026, CT-028 |
 | RF-003 | CT-024, CT-031, CT-037 |
 | RF-004 | CT-005, CT-029, CT-042, CT-043, CT-048, CT-052 |
-| RF-005 | CT-004, CT-029, CT-042, CT-052 |
+| RF-005 | CT-004, CT-029, CT-042, CT-052, CT-067 |
 | RF-006 | CT-001, CT-014, CT-044 |
 | RF-007 | CT-054 (sem cobertura) |
 | RF-008 | CT-010, CT-021, CT-032 |
-| RF-009 | CT-010, CT-032, CT-053 |
+| RF-009 | CT-010, CT-032, CT-053, CT-061, CT-067 |
 | RF-010 | CT-006, CT-013, CT-032 |
 | RF-011 | CT-042, CT-055 (exibição sem cobertura) |
 | RF-012 | CT-015, CT-030, CT-045, CT-052 |
@@ -164,7 +166,7 @@ Fonte: registros da validação durante o desenvolvimento (ver [estratégia de t
 | RF-017 | CT-033, CT-056 (503 sem cobertura) |
 | RN-001 | CT-029, CT-057 |
 | RN-002 | CT-029, CT-057 |
-| RN-003 | CT-002, CT-012 |
+| RN-003 | CT-002, CT-012, CT-067 |
 | RN-004 | CT-057 (sem cobertura) |
 | RN-005 | CT-002, CT-012 |
 | RN-006 | CT-002, CT-012, CT-015 |
@@ -172,11 +174,41 @@ Fonte: registros da validação durante o desenvolvimento (ver [estratégia de t
 | RN-008 | CT-058 (sem cobertura) |
 | RN-009 | CT-001, CT-014, CT-044 |
 | RN-010 | CT-010, CT-021, CT-032 |
-| RN-011 | CT-010 |
-| RN-012 | CT-006, CT-013 |
+| RN-011 | CT-010, CT-061 |
+| RN-012 | CT-006, CT-013, CT-061, CT-066 |
 | RN-013 | CT-003, CT-008, CT-009, CT-026, CT-028, CT-037 |
 | RN-014 | CT-003, CT-008, CT-011, CT-030, CT-032, CT-034, CT-046 |
 | RN-015 | CT-009, CT-011, CT-028, CT-035 |
-| RN-016 | CT-012, CT-022, CT-059 |
+| RN-016 | CT-012, CT-022, CT-059, CT-061, CT-062, CT-063, CT-064 |
 | RN-017 | CT-015, CT-030, CT-045 |
 | RN-018 | CT-016, CT-017, CT-018, CT-020, CT-035, CT-040 |
+| RN-019 | CT-067 |
+| RN-023 | CT-061, CT-063, CT-066 |
+| RNF (segurança) — link público | CT-063, CT-064, CT-065 |
+
+## 10. Acompanhamento no Cigam, link público e itens repetidos
+
+Casos acrescentados em 2026-12-15. Referências: [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md), [interfaces.md](../03-processos-design/interfaces.md) (seção 10) e RN-003, RN-012 e RN-016 em [regras-negocio.md](../02-requisitos/regras-negocio.md).
+
+- Pré-condição comum: dublês em memória de `server/test/fakes.ts` e dos arquivos de teste; nenhum caso automatizado grava no Cigam real.
+- Nos casos HTTP, o bloco completo é `app.test.ts › http sessão x mudança de acesso › link público da linha autorizada (sem login)`, abreviado abaixo como `› link público`.
+- Resultado obtido: execução de `npm run check` em 2026-12-15 ([resultados-testes.md](resultados-testes.md)).
+
+| ID | Requisito | Cenário | Pré-condição | Entrada | Resultado esperado | Resultado obtido | Status |
+|---|---|---|---|---|---|---|---|
+| CT-061 | RF-009, RN-011, RN-012, RN-016, RN-023 | Evento e fila gravados na confirmação: `authorizeItems.test.ts › authorizeItems › acompanhamento no Cigam ligado` (registra histórico, link e fila na mesma transação, com o percentual anterior; conflito sem confirmação não grava histórico nem fila) e `› acompanhamento desligado: autoriza como antes, sem histórico`. Configuração: `server/config/env.test.ts › acompanhamento no Cigam (ERP_FOLLOWUP_*)` (desligado por padrão; ligado exige `PUBLIC_LINK_BASE_URL` válida, `https` em produção; `Campo26` com mais de 1 caractere recusado; conexão de escrita herda a do Cigam ou usa banco e usuário próprios; em produção exige `TRUST_PROXY` e recusa `CIGAM_WRITE_DB_USER` sem senha) | Acompanhamento ligado, com endereço público fictício, ou desligado | Item novo e substituição (1,5% → 3%) na mesma confirmação; conflito sem confirmação; conjuntos de variáveis simulados | Um evento por item, com o percentual anterior na substituição; link `https://<domínio>/comissao/#<token>` diferente por evento; só o SHA-256 do token guardado; nada gravado no conflito nem com a chave desligada; configuração inválida recusada | Conforme esperado (8/8). A transação é a do dublê do REPTEC; a transação real no SQL Server não é exercida | Aprovado |
+| CT-062 | RN-016 | Envio à `GEACOMP` com nova tentativa e falha definitiva: `erpFollowupWorker.test.ts › envio do acompanhamento ao Cigam` (monta o registro da GEACOMP; gravado ou já existente marca como enviado; falha no Cigam gera nova tentativa com espera crescente e guarda só o código do erro; desiste depois do máximo de tentativas; dado que não cabe no Cigam falha na hora, sem gravar; falha ao atualizar a fila não interrompe o lote; esperas de 1 min, 5 min, 15 min, 1 h e depois 6 h). Textos: `server/domain/followup.test.ts › acompanhamento no Cigam` (assunto; histórico no formato aprovado, em linhas fixas e até 2001 caracteres; data e hora de Brasília; valor; link no fragmento; sequência e tamanhos do Cigam) | Fila e gravador do Cigam simulados | Itens da fila; erro de conexão simulado; usuário com 4 caracteres, cliente com 7, pedido com 13 e sequência não inteira | `sent` ao gravar ou ao achar o link já gravado; `retry` com a próxima espera e sem a mensagem do driver; `failed` depois de 20 tentativas; `failed` na hora para dado inválido, com o link apagado da fila | Conforme esperado (14/14). A gravação real na `GEACOMP` não foi testada (ver validações manuais abaixo) | Aprovado |
+| CT-063 | RN-016, RN-023, RNF (segurança) | Link público válido: `› link público › token válido mostra só a linha, sem sessão, com cabeçalhos de não indexar e não guardar`. Frontend: `src/lib/publicCommission.test.ts › link público da comissão` (lê o token do fragmento; envia o token no corpo, sem cookie, e traduz as respostas) | Item confirmado com o acompanhamento ligado | `POST /api/public/commission-view` com o token, sem cookie | 200 só com a linha do token, sem `responsibleUserId`; `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow` e `Referrer-Policy: no-referrer` | Conforme esperado (3/3) | Aprovado |
+| CT-064 | RN-016, RNF (segurança) | Link inválido, revogado ou com a chave desligada: `› link público › token malformado, inexistente ou revogado -> mesmo 404 genérico` e `› acompanhamento desligado: rota responde o mesmo 404 sem consultar o banco` | Item confirmado e, depois, link revogado no dublê; ou acompanhamento desligado | Corpo sem token, token curto, inexistente, numérico e revogado | 404 `{ "error": "Link inválido ou indisponível.", "code": "NOT_FOUND" }` em todos os casos; com a chave desligada, nenhuma consulta ao banco | Conforme esperado (2/2) | Aprovado |
+| CT-065 | RNF (segurança) | Limites por IP do link: `› link público › tokens inválidos de um IP não bloqueiam antes de 30; depois disso, 429` e `› limite por IP (429) e o token nunca vai para o log` | Item confirmado; logger que captura as linhas | Sequências de tokens inválidos e válidos do mesmo IP | 29 tokens inválidos não bloqueiam o token válido; a partir do 30º, 429; 429 com `Retry-After` após muitas consultas; o token não aparece no log | Conforme esperado (2/2). O limite de 300 consultas por IP não tem teste próprio | Aprovado |
+| CT-066 | RN-012, RN-023 | Comissão substituída no link: `› link público › link de comissão substituída informa quando foi substituída` | Item confirmado com 2,5% e depois substituído por 3% | Token antigo e token novo | Link antigo: 200 com a comissão daquela vez e `supersededAt` igual à data da nova confirmação. Link novo: percentual 3, anterior 2,5 e `supersededAt` nulo | Conforme esperado (1/1). O aviso "Comissão substituída" na página não tem teste de componente | Aprovado |
+| CT-067 | RF-005, RF-009, RN-003, RN-019 | Itens com linha repetida na `FAITEMPE` aparecem uma vez e podem ser confirmados: `server/infra/cigamRepository.test.ts › ELIGIBLE_ITEM_SQL` (lê só a linha principal do item, `Sequencia_dia = 0`, sem duplicar a sequência; mantém todos os controles elegíveis) | — | Texto do filtro usado pela lista de pedidos, pelos itens e pela confirmação | O filtro começa por `i.Sequencia_dia = 0`; os 12 controles elegíveis continuam presentes | Conforme esperado (2/2), só pelo texto do SQL. Exibição única e confirmação de um item antes repetido, no Cigam real: Pendente de validação. Que a linha 0 é a principal foi deduzido dos dados: Pendente de validação com o suporte do ERP | Aprovado (parte automatizada); ambiente real Não executado |
+
+Validações manuais deste conjunto:
+
+| Validação | Caso | Situação |
+|---|---|---|
+| Página pública em 320, 360, 375 e 412 px e no desktop, com dados fictícios, sem rolagem horizontal | CT-063, CT-066 | Realizada em 2026-12-15 (Confirmado; sem evidência anexada ao repositório) |
+| Gravação real do acompanhamento na `GEACOMP` em homologação (`CIGAM_HOMOLOG`): confirmar um item, conferir o acompanhamento na tela do Cigam e repetir a confirmação para conferir o "alterada de" | CT-062 | Não executado (Pendente de validação) |
+| Efeito da trigger de sincronismo com o CRM na inclusão | CT-062 | Não executado (Pendente de validação com o suporte do ERP) |
+| Item antes repetido exibido uma vez e confirmado com sucesso, no ambiente real | CT-067 | Não executado (Pendente de validação) |

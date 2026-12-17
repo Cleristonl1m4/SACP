@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Interfaces (telas) |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -21,8 +21,9 @@
 - [7. Detalhe do pedido e confirmação](#7-detalhe-do-pedido-e-confirmação)
 - [8. Relatório de comissões](#8-relatório-de-comissões)
 - [9. Usuários e modais de cadastro e edição](#9-usuários-e-modais-de-cadastro-e-edição)
-- [10. Protótipo original da ERS](#10-protótipo-original-da-ers)
-- [11. Pendências e observações](#11-pendências-e-observações)
+- [10. Página pública da comissão (link do acompanhamento)](#10-página-pública-da-comissão-link-do-acompanhamento)
+- [11. Protótipo original da ERS](#11-protótipo-original-da-ers)
+- [12. Pendências e observações](#12-pendências-e-observações)
 
 ## 1. Objetivo e convenções
 
@@ -41,7 +42,7 @@ flowchart TD
   L -->|"Autorizador ou Administrador"| P["Pesquisa de Pedidos"]
   P -->|"Detalhar"| D["Detalhe do pedido"]
   D -->|"Autorizar comissões"| M["Modal Confirmar autorização"]
-  M -->|"409"| MS["Modal Confirmar substituição"]
+  D -->|"Autorizar comissões, item já autorizado"| MS["Modal Confirmar substituição"]
   D -->|"Nova consulta"| P
   P <-->|"aba"| R
   P <-->|"aba, só Administrador"| U["Usuários"]
@@ -60,6 +61,7 @@ flowchart TD
 | Detalhe do pedido | Não | Sim | Sim | `src/screens/OrderDetailScreen.tsx` |
 | Relatório de comissões | Sim (única) | Sim | Sim | `src/screens/ReportScreen.tsx` |
 | Usuários | Não | Não | Sim | `src/screens/UsersScreen.tsx` |
+| Página pública da comissão | Sem login (link do acompanhamento) | — | — | `src/screens/PublicCommissionScreen.tsx` |
 
 ## 3. Padrões comuns
 
@@ -82,7 +84,7 @@ flowchart TD
 - **Elementos:**
   - cabeçalho fixo no topo: marca "REPTEC" e subtítulo "Autorização de comissões"; iniciais do usuário; nome e perfil a partir de 1024 px (abaixo disso, apenas para leitor de tela); botão "Sair" (só ícone abaixo de 640 px, com `aria-label="Sair"`);
   - navegação "Seções" com as abas permitidas: "Pedidos", "Relatório", "Usuários".
-- **Regras de exibição:** Consulta tem uma única seção (Relatório) e **não vê abas**; Autorizador vê "Pedidos" e "Relatório"; Administrador vê as três. Se o perfil perder a permissão de uma aba, a tela cai na seção permitida.
+- **Regras de exibição:** Consulta tem uma única seção (Relatório) e **não vê abas**; Autorizador tem uma única seção (Pedidos, só com o campo Pedido) e **não vê abas**; Administrador vê as três. Se o perfil perder a permissão de uma aba, a tela cai na seção permitida.
 - **Responsividade:**
   - abaixo de 768 px: barra de navegação **inferior** fixa (altura mínima de 64 px por botão, ícone e rótulo, respeitando a área segura do aparelho); o conteúdo reserva espaço inferior para não ficar escondido;
   - a partir de 768 px: **abas no cabeçalho**, com indicador sob a aba ativa;
@@ -177,19 +179,21 @@ flowchart TD
 - **Objetivo:** revisar itens e percentuais e confirmar com a senha Cigam (RF-008, RF-010).
 - **Variações:**
 
-| Elemento | Confirmar autorização | Confirmar substituição (após `409`) |
+| Elemento | Confirmar autorização | Confirmar substituição (algum item já autorizado) |
 |---|---|---|
 | Título | "Confirmar autorização" | "Confirmar substituição" |
-| Descrição | "Pedido #123456 — N item(ns) a autorizar:" | "Pedido #123456 — N item(ns) já autorizado(s). Confirme para substituir o percentual atual:" |
-| Itens | "Linha N", descrição, percentual | "Linha N", descrição, "Atual: x%" e "Novo: y%" (só itens em conflito) |
-| Aviso | "A comissão acordada será gravada no REPTEC, vinculada ao item e ao responsável." | "A confirmação substituirá a autorização atual no REPTEC; o valor anterior não será mantido como histórico." |
+| Descrição | "Pedido #123456 — N item(ns) a autorizar:" | "Pedido #123456 — N item(ns) a autorizar, M já com comissão autorizada:" |
+| Etapa 1 (aviso) | Não há | Alerta "Este pedido já possui comissão autorizada" / "Ao continuar, o percentual atual dos itens indicados será substituído pelo novo percentual."; botões "Cancelar" e "Continuar"; sem campo de senha |
+| Itens | "Linha N", descrição, percentual | "Linha N", descrição; "Atual: x%" e "Novo: y%" nos itens já autorizados, só o percentual nos novos |
+| Aviso junto da senha | "A comissão acordada será gravada no REPTEC, vinculada ao item e ao responsável." | "A confirmação gravará o novo percentual no REPTEC, substituindo a autorização atual dos itens indicados." |
 | Botão principal | "Confirmar" | "Substituir autorização" |
 
-- **Campo:** "Confirme sua senha do Cigam para liberar a comissão" (senha, obrigatória); limpo a cada envio.
+- **Campo:** "Confirme sua senha do Cigam para liberar a comissão" (senha, obrigatória); limpo a cada envio. Na substituição, aparece só depois de "Continuar" e é pedido uma única vez.
 - **Ações:** botão principal (desabilitado sem senha; em envio "Validando…"); "Cancelar"; "Fechar" (×); Esc. Durante o envio, fechar e Esc ficam bloqueados.
+- **Conflito no servidor:** se outro usuário autorizou o item depois que a tela foi carregada, a API responde `409`; o modal volta ao aviso com a mensagem "Outro usuário autorizou um ou mais itens enquanto você editava. Confira os percentuais e confirme novamente.".
 - **Mensagens de erro:** alerta no modal com a mensagem da API (ex.: "Senha Cigam inválida. A comissão não foi liberada.", "Um ou mais itens não existem ou não estão elegíveis no CIGAM."); o foco volta à senha.
 - **Responsividade:** "sheet" inferior com altura máxima de 90% da tela no celular, lista de itens rolável; diálogo centralizado a partir de 640 px.
-- **Acessibilidade:** `role="dialog"`, `aria-modal`, `aria-labelledby` (título), `aria-describedby` (descrição), `aria-busy`; foco inicial na senha; Tab preso; foco devolvido ao botão de origem ao fechar. O botão "Fechar" tem 40 px (abaixo do alvo de 44 px).
+- **Acessibilidade:** `role="dialog"`, `aria-modal`, `aria-labelledby` (título), `aria-describedby` (descrição), `aria-busy`; foco inicial na senha (ou em "Continuar", na etapa de aviso); Tab preso; foco devolvido ao botão de origem ao fechar. O botão "Fechar" tem 40 px (abaixo do alvo de 44 px).
 - **Evidência:** `src/components/ConfirmAuthorizationModal.tsx`.
 
 ## 8. Relatório de comissões
@@ -264,7 +268,25 @@ flowchart TD
 - **Erros:** mensagem da API no topo do modal (ex.: "Você não pode alterar um usuário de nível maior que o seu.").
 - **Evidência:** `src/components/UserEditModal.tsx`; `src/lib/adminUsers.ts` (`classifyEdit`, `isProfileReduction`).
 
-## 10. Protótipo original da ERS
+## 10. Página pública da comissão (link do acompanhamento)
+
+- **Objetivo:** mostrar, sem login, a linha autorizada aberta pelo link gravado no acompanhamento do item no Cigam. Só existe com `ERP_FOLLOWUP_ENABLED=true` ([acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md)).
+- **Endereço:** `/comissao/#<token>`, entrada separada do Vite (`comissao/index.html`), sem o restante do SACP.
+- **Topo:** "REPTEC", separador e "Comissão autorizada" com ícone verde.
+- **Card:**
+  - cabeçalho azul-escuro com ícone de carrinho, "Pedido #…", "Emissão: dd/mm/aaaa" e selo verde com o percentual e "Comissão autorizada";
+  - faixa clara com "Cliente" e "Representante" (nome e "Cód. …");
+  - bloco do item: "Item N" à esquerda; descrição, "Código:" e "Especificador:" à direita;
+  - quadros "Quantidade", "Total do item" e, só quando a confirmação substituiu outra, "Percentual anterior";
+  - rodapé "Lançada por … em dd/mm/aaaa hh:mm" (hora de Brasília).
+- **Comissão substituída:** alerta "Comissão substituída" acima do card, com a data da alteração; o card continua mostrando a comissão como foi confirmada naquela vez.
+- **Carregamento:** "Carregando a comissão…". **Link inválido, inexistente ou revogado:** "Link inválido ou indisponível" / "Confira se o endereço foi aberto completo, a partir do acompanhamento do pedido no Cigam.". **Erro ou excesso de consultas:** alerta "Não foi possível carregar a comissão" e botão "Tentar novamente" em largura total no celular.
+- **Responsividade:** no celular, o selo do percentual fica abaixo do pedido em largura total, e Cliente, Representante e os quadros de valores ficam empilhados; a partir de 640 px, Cliente e Representante e os quadros ficam lado a lado. Textos longos quebram linha. Validada em 320, 360, 375 e 412 px e no desktop, sem rolagem horizontal (dados fictícios).
+- **Acessibilidade:** título oculto "Comissão do pedido …, item …" para leitores de tela; ícones decorativos com `aria-hidden`; alertas com `role` de alerta.
+- **Diferenças intencionais em relação à referência visual:** não há "Carteira" (o SACP mostra o cliente) nem botão para abrir o pedido (não há página do pedido sem login).
+- **Evidência:** `src/screens/PublicCommissionScreen.tsx`; `src/lib/publicCommission.ts`; `src/public/main.tsx`.
+
+## 11. Protótipo original da ERS
 
 As imagens abaixo são o **protótipo original da ERS v1.0** (estático, com dados fictícios e sem conexão com o ERP). **Não representam as telas atuais**; servem apenas como referência histórica.
 
@@ -283,7 +305,7 @@ Diferenças principais em relação ao protótipo:
 | Consulta | Só por número do pedido | Semana corrente, período, número, representante e cliente |
 | Navegação | Não definida | Abas no desktop e barra inferior no celular |
 
-## 11. Pendências e observações
+## 12. Pendências e observações
 
 | Tema | Descrição | Estado |
 |---|---|---|

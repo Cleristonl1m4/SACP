@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Manual do desenvolvedor |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -26,7 +26,7 @@
 
 ## 1. Objetivo
 
-Orientar quem vai desenvolver ou manter o SACP: preparar o ambiente, entender a organização do código, seguir as convenções do projeto e validar alterações. As regras de contribuição (fluxo de alteração e checklist) estão em [CONTRIBUTING.md](../../CONTRIBUTING.md).
+Orientar quem vai desenvolver ou manter o SACP: preparar o ambiente, entender a organização do código, seguir as convenções do projeto e validar alterações. O fluxo de alteração e o checklist de revisão estão nas seções 6 a 8 deste manual (o antigo `CONTRIBUTING.md` foi removido do repositório).
 
 Siglas: **API** (Application Programming Interface), **ERP** (Enterprise Resource Planning, aqui o Cigam), **LAN** (Local Area Network), **XLSX** (planilha do Microsoft Excel no formato Office Open XML).
 
@@ -69,6 +69,8 @@ Fonte: `package.json`.
 |---|---|---|
 | `dev` | `node scripts/dev.mjs` | API e frontend juntos, com saída prefixada por `[api]` e `[web]`; se um processo cai, o outro é encerrado |
 | `dev:lan` | `node scripts/dev.mjs --lan` | Igual ao `dev`, liberando o acesso de outros computadores da rede local. Somente desenvolvimento: HTTP sem criptografia e cookie sem `Secure` (ver `README.md`) |
+| `dev:homolog` | `node scripts/dev.mjs --cigam=homolog` | Igual ao `dev`, com o Cigam em `CIGAM_HOMOLOG` |
+| `dev:producao` | `node scripts/dev.mjs --cigam=producao` | Igual ao `dev`, com o Cigam em `CIGAM` (produção, dados reais) |
 | `dev:api` | `tsx watch server/index.ts` | Somente a API, com recarga automática |
 | `dev:web` | `vite` | Somente o frontend |
 | `test` | `vitest run` | Todos os testes, uma vez |
@@ -101,6 +103,20 @@ Visão completa, diagramas e decisões: [arquitetura](../04-arquitetura/arquitet
 
 Dependências apontam para dentro: `http` usa `application`; `application` usa `domain` e as portas de `ports.ts`; `infra` implementa as portas. A ligação concreta é feita em `server/index.ts`.
 
+Arquivos do acompanhamento no Cigam e do link público (desenho em [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md), seção 2):
+
+| Peça | Arquivo |
+|---|---|
+| Textos, data e hora de Brasília, limites das colunas da `GEACOMP` | `server/domain/followup.ts` (teste: `followup.test.ts`) |
+| Token do link (gerar, calcular o hash e validar) | `server/application/linkToken.ts` |
+| Histórico, link e fila na transação da autorização | `server/application/authorizeItems.ts`; `server/infra/reptecRepository.ts` (`recordEvent`) |
+| Envio ao Cigam em lotes, novas tentativas e falha definitiva | `server/application/erpFollowupWorker.ts` (teste: `erpFollowupWorker.test.ts`), iniciado em `server/index.ts` só com a chave ligada |
+| Fila (reserva do lote) | `server/infra/followupQueueRepository.ts` |
+| `INSERT` na `GEACOMP` (única escrita no Cigam) | `server/infra/cigamFollowupWriter.ts` |
+| Rota pública `POST /api/public/commission-view` | `server/http/routes.ts`; `server/application/publicCommissionView.ts` |
+| Configuração (`ERP_FOLLOWUP_*`, `PUBLIC_LINK_BASE_URL`, `CIGAM_WRITE_DB_*`) | `server/config/env.ts` |
+| Filtro da linha principal do item (`Sequencia_dia = 0`) | `ELIGIBLE_ITEM_SQL` em `server/infra/cigamRepository.ts` (teste: `cigamRepository.test.ts`) |
+
 ### 4.2 Frontend (`src/`)
 
 | Pasta | Responsabilidade |
@@ -111,8 +127,28 @@ Dependências apontam para dentro: `http` usa `application`; `application` usa `
 | `src/context` | Estado de autenticação (`AuthContext`, `useAuth`) |
 | `src/lib` | Funções puras e cliente HTTP (`api.ts`), com testes ao lado |
 | `src/App.tsx` | Shell e navegação: abas no desktop, barra inferior no celular |
+| `src/public/main.tsx`, `src/screens/PublicCommissionScreen.tsx`, `src/lib/publicCommission.ts` | Página pública do link da comissão, sem login e sem o restante do SACP |
 
 O alias `@/` aponta para `src/` (`vite.config.ts`). Descrição das telas: [interfaces](../03-processos-design/interfaces.md).
+
+### 4.2.1 Duas páginas de entrada no Vite
+
+O build gera duas páginas (`build.rollupOptions.input` em `vite.config.ts`):
+
+- `main`: `index.html` na raiz, o SACP;
+- `comissao`: `comissao/index.html`, que carrega `src/public/main.tsx` e gera `dist/comissao/index.html` e um pacote JavaScript próprio (`dist/assets/comissao-*.js`).
+
+A página `/comissao/` é a única que pode ser publicada fora da rede; por isso não importa a navegação, o contexto de autenticação nem as telas do SACP. Ao alterá-la, mantenha essa separação. Layout e estados: [interfaces](../03-processos-design/interfaces.md), seção 10.
+
+### 4.2.2 Testar a página pública localmente
+
+Não há modo de demonstração com dados fictícios. Formas de testar:
+
+- **Estado de link inválido:** com o acompanhamento desligado (padrão), rode `npm run dev` e abra `http://localhost:5173/comissao/#qualquer-coisa`. A API responde 404 e a página mostra "Link inválido ou indisponível".
+- **Layout com dados:** sem banco, é preciso simular a resposta de `POST /api/public/commission-view` no navegador (por exemplo, com a substituição de respostas das ferramentas do desenvolvedor), sempre com dados fictícios. Os campos da resposta estão em [api.md](../04-arquitetura/api.md), seção 6.5. Confira 320, 360, 375 e 412 px e o desktop.
+- **Fluxo completo:** ligue `ERP_FOLLOWUP_ENABLED=true` e defina `PUBLIC_LINK_BASE_URL=http://localhost:5173` no `.env` (fora de produção, `http` é aceito), reinicie e confirme um item. **Atenção:** com a chave ligada, o envio grava de verdade o acompanhamento na `GEACOMP` do banco do Cigam em uso. Use só `npm run dev:homolog` (`CIGAM_HOMOLOG`), nunca `npm run dev:producao`, e combine o teste com a equipe, porque a gravação em homologação ainda não foi conferida. O link fica no histórico do acompanhamento no Cigam; o banco do SACP guarda só o hash do token.
+
+Os testes automatizados (`server/http/app.test.ts`, bloco "link público", e `src/lib/publicCommission.test.ts`) cobrem a rota e a leitura do token sem banco.
 
 ### 4.3 Banco de dados (`sql/`)
 
@@ -156,7 +192,7 @@ flowchart LR
 6. **Testes:** teste unitário do caso de uso com fakes e teste HTTP em `server/http/app.test.ts` (status, código público, permissões).
 7. **Tela:** adicione a chamada em `src/lib/api.ts`, a lógica pura em `src/lib` (com teste) e a interface em `src/screens` ou `src/components`, reutilizando `src/components/ui`.
 8. **Validação:** execute `npm run check` e verifique a tela nas larguras móveis e no desktop.
-9. **Documentação:** atualize os documentos afetados (API, requisitos, casos de teste) conforme [CONTRIBUTING.md](../../CONTRIBUTING.md).
+9. **Documentação:** atualize os documentos afetados (API, requisitos, casos de teste), seguindo o [padrão de documentação](../10-governanca-documental/padrao-documentacao.md).
 
 Mudanças de schema exigem nova migration numerada em `sql/migrations/`, com scripts de verificação e reversão, e aplicação pelo DBA.
 
@@ -202,8 +238,9 @@ Alterações em autenticação, autorização, dados pessoais, schema ou integra
 
 ## 11. Documentos relacionados
 
-- [CONTRIBUTING.md](../../CONTRIBUTING.md)
+- [Padrão de documentação](../10-governanca-documental/padrao-documentacao.md)
 - [Arquitetura](../04-arquitetura/arquitetura.md)
+- [Acompanhamento no Cigam e link público](../04-arquitetura/acompanhamento-cigam.md)
 - [API](../04-arquitetura/api.md)
 - [Banco de dados](../04-arquitetura/banco-dados.md)
 - [Configuração](../07-infraestrutura-implantacao/configuracao.md)
