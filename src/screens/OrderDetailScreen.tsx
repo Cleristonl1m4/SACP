@@ -24,7 +24,8 @@ interface ReplacementEntry {
   line: string;
   description: string;
   percent: number;
-  previousPercent: number;
+  /** Ausente quando o item ainda não tem comissão autorizada. */
+  previousPercent?: number;
 }
 
 interface LineError {
@@ -49,6 +50,7 @@ export default function OrderDetailScreen({ order, canAuthorize, onBack }: Props
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [replacementEntries, setReplacementEntries] = useState<ReplacementEntry[] | null>(null);
+  const [conflictVersion, setConflictVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
 
@@ -203,8 +205,30 @@ export default function OrderDetailScreen({ order, canAuthorize, onBack }: Props
     }
 
     setPending(entries);
-    setReplacementEntries(null);
+    // Itens que já têm comissão vigente: o modal mostra o aviso antes de pedir a senha (uma única vez).
+    const previousByLine = new Map<string, number>();
+    for (const entry of entries) {
+      const item = items.find((i) => i.id === entry.itemId)!;
+      const current = item.authorizations[0];
+      if (current) previousByLine.set(item.line_number, Number(current.authorized_percentage));
+    }
+    setReplacementEntries(previousByLine.size > 0 ? buildReplacementEntries(entries, previousByLine) : null);
     setConfirmOpen(true);
+  }
+
+  function buildReplacementEntries(
+    entries: PendingEntry[],
+    previousByLine: Map<string, number>,
+  ): ReplacementEntry[] {
+    return entries.map((entry) => {
+      const item = items.find((i) => i.id === entry.itemId)!;
+      return {
+        line: item.line_number,
+        description: item.description,
+        percent: entry.percent,
+        previousPercent: previousByLine.get(item.line_number),
+      };
+    });
   }
 
   function closeModal() {
@@ -244,21 +268,22 @@ export default function OrderDetailScreen({ order, canAuthorize, onBack }: Props
       const refreshed = await loadData(true);
       if (!refreshed) setRefreshWarning(true);
     } catch (error) {
+      // Outro usuário autorizou depois que a tela foi carregada: mostra o aviso e pede a senha de novo.
       if (error instanceof ApiError && error.status === 409) {
         const conflicts = Array.isArray(error.payload.replacements)
           ? (error.payload.replacements as { lineSequence: string; previousPercent: number }[])
           : [];
-        setReplacementEntries(
-          conflicts.map((conflict) => {
-            const item = items.find((current) => current.line_number === conflict.lineSequence);
-            return {
-              line: conflict.lineSequence,
-              description: item?.description ?? 'Item do pedido',
-              percent: pending.find((entry) => entry.itemId === item?.id)?.percent ?? 0,
-              previousPercent: Number(conflict.previousPercent),
-            };
-          }),
-        );
+        const previousByLine = new Map(conflicts.map((c) => [c.lineSequence, Number(c.previousPercent)]));
+        const known = new Set(items.map((i) => i.line_number));
+        // Sem itens reconhecíveis no 409 não há o que mostrar no aviso: exibe só o erro.
+        if (![...previousByLine.keys()].some((line) => known.has(line))) {
+          setModalError(error.message);
+          return;
+        }
+        setReplacementEntries(buildReplacementEntries(pending, previousByLine));
+        // Remonta o modal: volta à etapa de aviso mesmo que ele já estivesse em modo substituição.
+        setConflictVersion((v) => v + 1);
+        setModalError('Outro usuário autorizou um ou mais itens enquanto você editava. Confira os percentuais e confirme novamente.');
         return;
       }
       setModalError(
@@ -495,6 +520,7 @@ export default function OrderDetailScreen({ order, canAuthorize, onBack }: Props
 
       {confirmOpen && (
         <ConfirmAuthorizationModal
+          key={conflictVersion}
           orderNumber={order.number}
           replacement={replacementEntries !== null}
           entries={modalEntries}

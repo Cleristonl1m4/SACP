@@ -34,22 +34,30 @@ export default function ConfirmAuthorizationModal({
   error = null,
 }: Props) {
   const [password, setPassword] = useState('');
+  // Substituição: primeiro o aviso (sem senha); a senha é pedida uma única vez, na etapa seguinte.
+  const [step, setStep] = useState<'warning' | 'password'>(replacement ? 'warning' : 'password');
   const dialogRef = useRef<HTMLDivElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const replacedCount = entries.filter((e) => e.previousPercent !== undefined).length;
 
-  // Foco inicial no campo de senha e retorno do foco ao elemento que abriu o modal.
+  // Foco inicial e retorno do foco ao elemento que abriu o modal.
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    passwordRef.current?.focus();
     return () => previouslyFocused?.focus?.();
   }, []);
 
-  // Ao terminar o envio (erro ou 409 → substituição), devolve o foco à senha.
+  // Cada etapa recebe o foco no seu controle principal.
+  useEffect(() => {
+    if (step === 'password') passwordRef.current?.focus();
+    else dialogRef.current?.querySelector<HTMLElement>('[data-continue]')?.focus();
+  }, [step]);
+
+  // Ao terminar o envio com erro, devolve o foco à senha.
   const wasSubmitting = useRef(false);
   useEffect(() => {
-    if (wasSubmitting.current && !submitting) passwordRef.current?.focus();
+    if (wasSubmitting.current && !submitting && step === 'password') passwordRef.current?.focus();
     wasSubmitting.current = submitting;
-  }, [submitting]);
+  }, [submitting, step]);
 
   // Esc em document: funciona mesmo com o foco no body (ex.: campo desabilitado).
   const cancelRef = useRef(onCancel);
@@ -118,9 +126,18 @@ export default function ConfirmAuthorizationModal({
 
         <p id="confirm-description" className="px-5 pb-2 text-sm text-ink-muted">
           {replacement
-            ? `Pedido #${orderNumber} — ${entries.length} item(ns) já autorizado(s). Confirme para substituir o percentual atual:`
+            ? `Pedido #${orderNumber} — ${entries.length} item(ns) a autorizar, ${replacedCount} já com comissão autorizada:`
             : `Pedido #${orderNumber} — ${entries.length} item(ns) a autorizar:`}
         </p>
+
+        {replacement && step === 'warning' && (
+          <div className="space-y-2 px-5 pb-2">
+            {error && <Alert variant="danger">{error}</Alert>}
+            <Alert variant="warning" title="Este pedido já possui comissão autorizada">
+              Ao continuar, o percentual atual dos itens indicados será substituído pelo novo percentual.
+            </Alert>
+          </div>
+        )}
 
         <ul className="flex-1 space-y-2 overflow-y-auto px-5 py-2">
           {entries.map((e) => (
@@ -133,18 +150,28 @@ export default function ConfirmAuthorizationModal({
                 <p className="line-clamp-2 break-words text-sm">{e.description}</p>
               </div>
               <span className="shrink-0 text-right text-sm font-bold text-ok">
-                {replacement && e.previousPercent !== undefined && (
+                {e.previousPercent !== undefined && (
                   <span className="block text-xs font-normal text-ink-muted">
                     Atual: {formatPercent(e.previousPercent)}%
                   </span>
                 )}
-                {replacement ? 'Novo: ' : ''}
+                {e.previousPercent !== undefined ? 'Novo: ' : ''}
                 {formatPercent(e.percent)}%
               </span>
             </li>
           ))}
         </ul>
 
+        {step === 'warning' ? (
+          <div className="flex gap-2 border-t border-line px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4">
+            <Button variant="secondary" onClick={onCancel} className="flex-1">
+              Cancelar
+            </Button>
+            <Button data-continue onClick={() => setStep('password')} className="flex-1">
+              Continuar
+            </Button>
+          </div>
+        ) : (
         <form
           onSubmit={handleSubmit}
           className="space-y-3 border-t border-line px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4"
@@ -164,6 +191,7 @@ export default function ConfirmAuthorizationModal({
             onChange={(event) => setPassword(event.target.value)}
             disabled={submitting}
             inputRef={passwordRef}
+            className="!text-base sm:!text-sm"
             error={null}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? 'confirm-error' : undefined}
@@ -171,7 +199,7 @@ export default function ConfirmAuthorizationModal({
           <p className="flex items-start gap-2 text-xs text-ink-muted">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden />
             {replacement
-              ? 'A confirmação substituirá a autorização atual no REPTEC; o valor anterior não será mantido como histórico.'
+              ? 'A confirmação gravará o novo percentual no REPTEC, substituindo a autorização atual dos itens indicados.'
               : 'A comissão acordada será gravada no REPTEC, vinculada ao item e ao responsável.'}
           </p>
           <div className="flex gap-2">
@@ -188,6 +216,7 @@ export default function ConfirmAuthorizationModal({
             </Button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );
