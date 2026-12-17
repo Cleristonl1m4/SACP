@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Requisitos funcionais |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -32,6 +32,8 @@
   - [RF-015 Cadastrar usuário](#rf-015--cadastrar-usuário-a-partir-do-cadastro-de-usuários-do-cigam)
   - [RF-016 Alterar acesso de usuário](#rf-016--alterar-acesso-de-usuário)
   - [RF-017 Health check](#rf-017--verificação-de-saúde-da-api)
+  - [RF-018 Histórico e acompanhamento no Cigam](#rf-018--registrar-histórico-e-acompanhamento-do-item-no-cigam)
+  - [RF-019 Link público da comissão](#rf-019--link-público-da-comissão-sem-login)
 - [4. Planejado (não implementado)](#4-planejado-não-implementado)
 - [5. Divergências em relação à ERS v1.0](#5-divergências-em-relação-à-ers-v10)
 
@@ -64,7 +66,7 @@ Convenções:
 | RF-001 | Login com credenciais Cigam | Autentica na API de login do Cigam e emite sessão própria do SACP em cookie assinado | Alta — MVP (ERS RF001) | Confirmado | `server/application/login.ts`; `server/http/routes.ts` (`POST /auth/login`); `server/infra/session.ts`; `src/screens/LoginScreen.tsx` |
 | RF-002 | Controle de acesso por perfil | Perfil lido do cadastro central (`dbo.ACESSO_vw_SACP`); sem acesso liberado, login bloqueado; revalidação durante a sessão | Alta — MVP (ERS RF002) | Confirmado | `server/application/access.ts`; `server/http/middlewares.ts`; `src/App.tsx`; `src/lib/roles.ts` |
 | RF-003 | Logout e expiração de sessão | Encerra a sessão (revogação e limpeza do cookie); sessão expira pelo TTL; interface volta ao login | A validar | Confirmado | `server/http/routes.ts` (`POST /auth/logout`); `server/infra/session.ts`; `src/context/AuthContext.tsx` |
-| RF-004 | Pesquisar pedidos | Semana corrente por padrão, período escolhido, filtros por número, representante e cliente, paginação na tela | Alta — MVP (ERS RF006); filtros e período além da ERS: A validar | Confirmado | `server/application/listOrders.ts`; `server/infra/cigamRepository.ts` (`listOrders`); `src/screens/OrderSearchScreen.tsx` |
+| RF-004 | Pesquisar pedidos | Administrador: semana corrente por padrão, período escolhido, filtros por número, representante e cliente; Autorizador: só busca pelo número completo (RN-028); paginação na tela | Alta — MVP (ERS RF006); filtros e período além da ERS: A validar | Confirmado | `server/application/listOrders.ts`; `server/infra/cigamRepository.ts` (`listOrders`); `src/screens/OrderSearchScreen.tsx` |
 | RF-005 | Detalhar pedido e itens elegíveis | Dados do pedido e itens elegíveis (linha, descrição, código, especificador, quantidade, total do item) | Alta — MVP (ERS RF012, RF014–RF018) | Confirmado | `server/application/getOrderItems.ts`; `server/infra/cigamRepository.ts` (`listEligibleItems`); `src/screens/OrderDetailScreen.tsx`; `src/components/ItemCard.tsx` |
 | RF-006 | Informar percentual por item | Campo de comissão acordada (%) por item selecionado | Alta — MVP (ERS RF020, RF023, RF026) | Confirmado | `src/components/ItemCard.tsx`; `src/lib/percent.ts`; `server/domain/percent.ts` |
 | RF-007 | Aplicar percentual coletivo | Percentual geral aplicado aos selecionados ou, sem seleção, a todos | Alta — MVP (ERS RF024, RF025) | Confirmado | `src/screens/OrderDetailScreen.tsx` (`applyGeneralPercent`) |
@@ -78,6 +80,8 @@ Convenções:
 | RF-015 | Cadastrar usuário a partir do Cigam | Escolha do usuário no `GEUSUARI`, perfil e observação; tratamento de homônimos | A validar | Confirmado | `server/application/adminUsers.ts` (`createAdminUser`, `searchCigamUsers`); `server/infra/cigamUserDirectory.ts`; `src/components/UserFormModal.tsx`; `src/components/CigamUserPicker.tsx` |
 | RF-016 | Alterar acesso de usuário | Trocar perfil, ativar/desativar e registrar observação | A validar | Confirmado | `server/application/adminUsers.ts` (`updateAdminUser`); `sql/migrations/003_acesso_gestao_usuarios.sql`; `src/components/UserEditModal.tsx` |
 | RF-017 | Health check da API | `GET /api/health` testa REPTEC e CIGAM | A validar | Confirmado | `server/http/routes.ts` (`/health`); `server/infra/db.ts` (`healthCheck`) |
+| RF-018 | Histórico e acompanhamento no Cigam | Com `ERP_FOLLOWUP_ENABLED=true`, cada confirmação gera um evento no histórico (`sacp.authorization_events`) e uma linha na fila (`sacp.erp_followups`); um worker grava o acompanhamento do item em `dbo.GEACOMP` do Cigam, com novas tentativas | A validar (ERS RF033 e campo "Acompanhamento", §10) | Confirmado no código; desligado por padrão; gravação real na GEACOMP não testada | `server/application/authorizeItems.ts`; `server/infra/reptecRepository.ts` (`recordEvent`); `server/application/erpFollowupWorker.ts`; `server/infra/followupQueueRepository.ts`; `server/infra/cigamFollowupWriter.ts`; `server/domain/followup.ts` |
+| RF-019 | Link público da comissão | Página sem login (`/comissao/#<token>`) que mostra só a linha autorizada daquele link; `POST /api/public/commission-view` | A validar (decisão do negócio de 2026-12-14) | Confirmado no código; desligado por padrão | `server/application/publicCommissionView.ts`; `server/application/linkToken.ts`; `server/http/routes.ts`; `comissao/index.html`; `src/public/main.tsx`; `src/screens/PublicCommissionScreen.tsx` |
 
 ## 3. Especificação detalhada
 
@@ -143,6 +147,8 @@ Convenções:
 | Relatório e XLSX (RF-012, RF-013) | Sim | Sim | Sim |
 | Gestão de usuários (RF-014 a RF-016) | Não | Não | Sim |
 
+  O link público da comissão (RF-019) não usa sessão nem perfil: abre para quem tiver o link, com a chave `ERP_FOLLOWUP_ENABLED` ligada.
+
 - **Fluxo principal:** login → perfil resolvido → interface mostra a seção inicial (Consulta: Relatório, sem abas; demais: Pedidos, com abas).
 - **Fluxos alternativos:** A1. Administrador altera o perfil de um usuário conectado: na próxima requisição desse usuário a sessão é descartada (`ACCESS_CHANGED`) e ele precisa entrar de novo.
 - **Exceções:**
@@ -183,16 +189,17 @@ Convenções:
 - **Objetivo:** localizar pedidos de venda do Cigam com itens elegíveis.
 - **Atores:** Autorizador, Administrador.
 - **Pré-condições:** sessão válida com perfil Autorizador ou Administrador.
+- **Diferença por perfil (RN-028):** o Administrador usa a lista da semana, o período e todos os filtros. O Autorizador só pesquisa pelo número completo do pedido (igualdade, não trecho): a tela mostra apenas o campo Pedido, não lista nada antes da busca e a API exige `number` (os demais parâmetros são ignorados).
 - **Entradas (query de `GET /api/orders`):**
 
 | Parâmetro | Tipo | Obrigatório | Regra |
 |---|---|---|---|
-| `number` | texto | Não | Até 20 caracteres; busca por trecho do número (`LIKE %valor%`) |
+| `number` | texto | Não (Sim para o Autorizador) | Até 20 caracteres; busca por trecho do número (`LIKE %valor%`); para o Autorizador, número completo (igualdade) |
 | `representative` | texto | Não | Até 100 caracteres; trecho do código ou do nome |
 | `client` | texto | Não | Até 100 caracteres; trecho do código ou do nome |
 | `from`, `to` | data `AAAA-MM-DD` | Não (juntos) | Entre 2000 e 2100; `from` ≤ `to`; no máximo 366 dias; ignorados quando há `number` |
 
-- **Processamento:** aplica RN-001, RN-002, RN-004, RN-005, RN-006 e RN-025; leitura sem esperar bloqueios (RN-026) e com repetição em deadlock; ordena por data do pedido e número, decrescentes.
+- **Processamento:** aplica RN-001, RN-002, RN-004, RN-005, RN-006 e RN-025 (o teste de item elegível considera só a linha principal do item na `FAITEMPE`, `Sequencia_dia = 0`; ver RN-003 e RF-005); leitura sem esperar bloqueios (RN-026) e com repetição em deadlock; ordena por data do pedido e número, decrescentes.
 - **Saídas:** `{ orders[], allDates, limited, weekStart, today, from, to }`; cada pedido traz `id`, `number`, `customer_code`, `customer`, `order_date`, `total`, `representative_code`, `representative_name`.
 - **Fluxo principal:** ao abrir, a tela consulta a semana corrente e preenche as datas com o período aplicado pelo servidor → usuário ajusta filtros → "Buscar" → lista de cartões (número, total, cliente, representante, emissão) com 10 por página → "Detalhar".
 - **Fluxos alternativos:**
@@ -200,6 +207,7 @@ Convenções:
   - A2. "Limpar" volta aos filtros vazios e à semana corrente.
   - A3. Resultado acima do limite: aviso "Mostrando os N pedidos mais recentes." e orientação para refinar.
   - A4. Ao voltar do detalhe, filtros, página e resultado são mantidos (a tela permanece montada).
+  - A5. Autorizador: a tela abre com o aviso "Pesquise um pedido" e só o campo Pedido; "Buscar" sem número mostra "Informe o número do pedido."; "Limpar" apaga o número e o resultado, sem nova consulta.
 - **Exceções:**
 
 | Situação | Origem | Mensagem |
@@ -209,14 +217,15 @@ Convenções:
 | Período acima de 366 dias | Frontend / 400 | "O período pode ter no máximo 366 dias." |
 | Data fora do formato | 400 `VALIDATION_ERROR` | "Informe a data inicial no formato AAAA-MM-DD." (ou "final") |
 | Ano fora de 2000–2100 | 400 `VALIDATION_ERROR` | "A data inicial deve estar entre 2000 e 2100." (ou "final") |
+| Autorizador sem número | Frontend / 400 `VALIDATION_ERROR` | "Informe o número do pedido." |
 | Filtro longo | 400 `VALIDATION_ERROR` | "O filtro de número deve ter no máximo 20 caracteres." (idem representante e cliente, 100) |
 | Nenhum pedido | Tela | "Nenhum pedido encontrado" / "Verifique os filtros ou tente novamente depois." |
 | Falha da consulta | Tela | Mensagem da API com botão "Tentar novamente" |
 
 - **Pós-condições:** nenhuma alteração de dados.
-- **RN relacionadas:** RN-001, RN-002, RN-003, RN-004, RN-005, RN-006, RN-016, RN-025, RN-026.
+- **RN relacionadas:** RN-001, RN-002, RN-003, RN-004, RN-005, RN-006, RN-016, RN-025, RN-026, RN-028.
 - **Critérios de aceitação:** ver HU-AUT-01 em [historias-usuario.md](historias-usuario.md).
-- **Evidências:** `server/application/listOrders.ts`; `server/application/period.ts`; `server/infra/cigamRepository.ts`; `src/screens/OrderSearchScreen.tsx`; `src/lib/pagination.ts`; `src/lib/report.ts` (`periodError`).
+- **Evidências:** `server/application/listOrders.ts`; `server/domain/roles.ts` (`canBrowseOrders`); `server/application/period.ts`; `server/infra/cigamRepository.ts`; `src/screens/OrderSearchScreen.tsx`; `src/lib/pagination.ts`; `src/lib/report.ts` (`periodError`).
 
 ### RF-005 — Detalhar o pedido e os itens elegíveis
 
@@ -241,6 +250,7 @@ Convenções:
 - **Critérios de aceitação:** Dado um pedido com itens de controles elegíveis e não elegíveis, quando detalhado, então só os elegíveis aparecem.
 - **Evidências:** `server/application/getOrderItems.ts`; `server/infra/cigamRepository.ts` (`listEligibleItems`); `src/screens/OrderDetailScreen.tsx`; `src/components/ItemCard.tsx`.
 - **Observação:** o preço unitário é devolvido pela API, mas não é exibido na tela.
+- **Correção de 2026-12-15 (itens repetidos):** a `FAITEMPE` guarda mais de uma linha por item (`Sequencia_dia` 0, 1…). Antes, o item aparecia repetido no detalhe e a confirmação desses itens falhava com "Um ou mais itens não existem ou não estão elegíveis no CIGAM.". Agora a lista de pedidos, os itens e a confirmação leem só a linha `Sequencia_dia = 0` (`ELIGIBLE_ITEM_SQL` em `server/infra/cigamRepository.ts`; teste `server/infra/cigamRepository.test.ts`). Que a linha 0 é a principal foi deduzido dos dados: Pendente de validação com o suporte do ERP.
 
 ### RF-006 — Informar percentual por item
 
@@ -322,11 +332,12 @@ Convenções:
 - **Pré-condições:** RF-008 concluído com sucesso até a releitura do acesso.
 - **Entradas:** itens de um único pedido (1 a 500) com percentual.
 - **Processamento:**
-  1. Lê no Cigam, com leitura confirmada, os itens pedidos; se algum não existir ou não for elegível (inclusive cliente 101 ou prefixo `CT`), recusa a solicitação inteira.
+  1. Lê no Cigam, com leitura confirmada, os itens pedidos (só a linha principal do item, `Sequencia_dia = 0`; ver RF-005); se algum não existir ou não for elegível (inclusive cliente 101 ou prefixo `CT`), recusa a solicitação inteira.
   2. Abre transação `SERIALIZABLE` no REPTEC e lê com `UPDLOCK, HOLDLOCK` as autorizações existentes.
   3. Havendo existentes sem `confirmReplacement`, responde `409` e desfaz a transação (RF-010).
   4. Grava cada item (`INSERT` para novo, `UPDATE` para substituição) com o retrato dos dados do pedido/item e o responsável (RN-023).
-  5. Confirma a transação; qualquer erro desfaz tudo.
+  5. Com `ERP_FOLLOWUP_ENABLED=true`, grava também, na mesma transação, o evento do histórico e a linha da fila de envio ao Cigam de cada item (RF-018).
+  6. Confirma a transação; qualquer erro desfaz tudo.
 - **Saídas:** `201` com `{ "created": n, "replaced": m }`; evento `authorization.saved`.
 - **Fluxo principal:** confirmação → gravação → mensagem "{n} autorização(ões) criada(s) e {m} substituída(s) no REPTEC." → seleção e campos limpos → itens recarregados em segundo plano.
 - **Fluxos alternativos:** A1. Recarga falha: "Autorização gravada, mas não foi possível atualizar a lista. Tente recarregar." com botão "Recarregar".
@@ -342,27 +353,27 @@ Convenções:
 | Item inexistente ou inelegível | 400 `VALIDATION_ERROR` | "Um ou mais itens não existem ou não estão elegíveis no CIGAM." |
 | Falha de banco | 500 `INTERNAL_ERROR` | "Erro interno do servidor." (Inferido: erro do driver não convertido em `AppError`) |
 
-- **Pós-condições:** um registro por item em `sacp.authorizations` (chave única `order_number` + `item_sequence`); nenhuma escrita no Cigam.
+- **Pós-condições:** um registro por item em `sacp.authorizations` (chave única `order_number` + `item_sequence`). Nada é escrito no Cigam durante a requisição. Com `ERP_FOLLOWUP_ENABLED=true`, há também um evento por item em `sacp.authorization_events` e uma linha em `sacp.erp_followups`, e o acompanhamento é gravado no Cigam depois, pelo worker (RF-018).
 - **RN relacionadas:** RN-007, RN-009, RN-011, RN-016, RN-019, RN-020, RN-023.
 - **Critérios de aceitação:** Dado 4 itens confirmados coletivamente, então existem 4 registros, um por item; dado um item inelegível no lote, então nenhum é gravado.
-- **Evidências:** `server/application/authorizeItems.ts`; `server/infra/reptecRepository.ts`; `server/infra/cigamRepository.ts` (`findEligibleItems`); `sql/migrations/001_create_sacp_schema.sql`.
+- **Evidências:** `server/application/authorizeItems.ts`; `server/infra/reptecRepository.ts`; `server/infra/cigamRepository.ts` (`findEligibleItems`, `ELIGIBLE_ITEM_SQL`); `sql/migrations/001_create_sacp_schema.sql`; `sql/migrations/004_acompanhamento_cigam.sql`.
 
 ### RF-010 — Substituir autorização vigente com confirmação explícita
 
 - **Objetivo:** impedir sobrescrita acidental de uma comissão já registrada.
 - **Atores:** Autorizador, Administrador.
 - **Pré-condições:** ao menos um item enviado já possui autorização vigente.
-- **Entradas:** resposta `409`; nova senha Cigam; `confirmReplacement: true`.
-- **Processamento:** o servidor responde `409 REPLACEMENT_REQUIRED` com `{ error, code, replacements: [{ orderNumber, lineSequence, previousPercent, requestedPercent }] }` e nada é gravado (nem os itens novos do lote). Na nova tentativa com `confirmReplacement: true`, todo o fluxo do RF-008 é refeito e os itens existentes são atualizados.
+- **Entradas:** autorizações vigentes já carregadas na tela (RF-011); senha Cigam, digitada uma única vez; `confirmReplacement: true`.
+- **Processamento:** ao abrir o modal, a tela identifica os itens que já têm autorização vigente e mostra primeiro o aviso, sem pedir senha. Depois de "Continuar", a senha é pedida uma vez e o envio já leva `confirmReplacement: true`; o servidor refaz todo o fluxo do RF-008 e atualiza os itens existentes. Sem `confirmReplacement: true`, o servidor continua respondendo `409 REPLACEMENT_REQUIRED` com `{ error, code, replacements: [{ orderNumber, lineSequence, previousPercent, requestedPercent }] }` e nada é gravado (nem os itens novos do lote).
 - **Saídas:** `201` com `replaced` > 0.
-- **Fluxo principal:** modal muda para "Confirmar substituição" com o texto "Pedido #123456 — N item(ns) já autorizado(s). Confirme para substituir o percentual atual:", cada item com "Atual: x%" e "Novo: y%", aviso "A confirmação substituirá a autorização atual no REPTEC; o valor anterior não será mantido como histórico." → senha → "Substituir autorização".
-- **Fluxos alternativos:** A1. Cancelar: nada é gravado.
+- **Fluxo principal:** modal "Confirmar substituição" com o texto "Pedido #123456 — N item(ns) a autorizar, M já com comissão autorizada:", o alerta "Este pedido já possui comissão autorizada" / "Ao continuar, o percentual atual dos itens indicados será substituído pelo novo percentual." e os itens com "Atual: x%" e "Novo: y%" (itens novos só com o percentual) → "Continuar" → senha → "Substituir autorização". O aviso abaixo da senha diz "A confirmação gravará o novo percentual no REPTEC, substituindo a autorização atual dos itens indicados." e vale com ou sem o acompanhamento ligado.
+- **Fluxos alternativos:** A1. Cancelar no aviso ou na senha: nada é gravado. A2. Outro usuário autorizou o item depois que a tela foi carregada: o envio sem `confirmReplacement` recebe `409`, o modal volta ao aviso com a mensagem "Outro usuário autorizou um ou mais itens enquanto você editava. Confira os percentuais e confirme novamente." e a senha é pedida de novo.
 - **Exceções:** mensagem do `409`: "Este pedido já possui autorização para um ou mais itens."; demais como RF-008/RF-009.
-- **Pós-condições:** o registro é sobrescrito (percentual, responsável, retrato dos dados e `created_at`); o valor anterior não é mantido (RN-012).
+- **Pós-condições:** o registro é sobrescrito (percentual, responsável, retrato dos dados e `created_at`). Com a chave `ERP_FOLLOWUP_ENABLED` desligada (padrão), o valor anterior não é mantido; ligada, a confirmação fica em `sacp.authorization_events` com o percentual anterior, e o acompanhamento no Cigam traz "alterada de X% para Y%" (RN-012, RF-018).
 - **RN relacionadas:** RN-012, RN-023.
 - **Critérios de aceitação:** ver HU-AUT-05 em [historias-usuario.md](historias-usuario.md).
 - **Evidências:** `server/domain/conflict.ts`; `server/application/authorizeItems.ts`; `server/infra/reptecRepository.ts` (`save`, modo `update`); `src/screens/OrderDetailScreen.tsx`; `src/components/ConfirmAuthorizationModal.tsx`.
-- **Observação:** o modal de substituição lista apenas os itens em conflito, mas o reenvio inclui todos os itens pendentes da solicitação original (novos e substituídos) — `src/screens/OrderDetailScreen.tsx`.
+- **Observação:** o modal de substituição lista todos os itens da solicitação; só os que já tinham comissão mostram "Atual" e "Novo" — `src/screens/OrderDetailScreen.tsx` (MUD-15).
 
 ### RF-011 — Exibir autorizações vigentes do pedido e dos itens
 
@@ -382,7 +393,7 @@ Convenções:
 ### RF-012 — Relatório de comissões com filtros
 
 - **Objetivo:** permitir à equipe de apuração e aos gestores consultar as comissões lançadas.
-- **Atores:** Consulta, Autorizador, Administrador.
+- **Atores:** Consulta, Administrador. O Autorizador não acessa (403 `FORBIDDEN`; RN-028).
 - **Pré-condições:** sessão válida; requisição do mesmo site (`Sec-Fetch-Site` diferente de `cross-site`).
 - **Entradas (query de `GET /api/reports/commissions`):**
 
@@ -415,7 +426,7 @@ Convenções:
 ### RF-013 — Exportar o relatório em XLSX
 
 - **Objetivo:** entregar o relatório em planilha para a apuração.
-- **Atores:** Consulta, Autorizador, Administrador.
+- **Atores:** Consulta, Administrador. O Autorizador não acessa (403 `FORBIDDEN`; RN-028).
 - **Pré-condições:** relatório gerado com linhas e não limitado.
 - **Entradas:** os mesmos filtros do **último relatório gerado** (não os editados depois).
 - **Processamento:** `GET /api/reports/commissions.xlsx` refaz a consulta; se passar de 5.000 linhas, recusa; senão monta a planilha "Comissões" com 15 colunas (Pedido, Linha, Data do pedido, Cód. cliente, Cliente, Cód. representante, Representante, Código do material, Especificador, Descrição, Quantidade, Total do item (R$), Comissão (%), Autorizado por, Autorizado em), datas `dd/mm/aaaa` e data/hora na hora de Brasília. Textos são gravados como texto (nunca como fórmula).
@@ -546,7 +557,64 @@ Convenções:
 - **Critérios de aceitação:** Dado o CIGAM indisponível, então a resposta é `503` com `cigam: "unavailable"`.
 - **Evidências:** `server/http/routes.ts`; `server/infra/db.ts`. O monitoramento que consome esta rota é tratado em [../07-infraestrutura-implantacao/monitoramento.md](../07-infraestrutura-implantacao/monitoramento.md).
 
+### RF-018 — Registrar histórico e acompanhamento do item no Cigam
+
+- **Objetivo:** guardar cada confirmação de comissão como histórico e deixar o registro visível no Cigam, no acompanhamento do item do pedido (ERS RF033 e campo "Acompanhamento", §10).
+- **Atores:** Autorizador, Administrador (ao confirmar); worker de envio dentro da API; banco REPTEC; banco CIGAM (`dbo.GEACOMP`, escrita).
+- **Pré-condições:** `ERP_FOLLOWUP_ENABLED=true` (padrão `false`) e `PUBLIC_LINK_BASE_URL` válido (em produção, `https` e `TRUST_PROXY` configurado; sem isso a API não inicia); migração `004_acompanhamento_cigam.sql` aplicada no REPTEC; usuário de banco do SACP no Cigam com `INSERT` em `dbo.GEACOMP`.
+- **Entradas:** cada item gravado pelo RF-009 (retrato dos dados, percentual, percentual anterior quando há substituição, código e nome de quem confirmou e data/hora).
+- **Processamento:**
+  1. **Na confirmação** (mesma transação do RF-009): para cada item, gera um token de link de 256 bits, grava um evento imutável em `sacp.authorization_events` (retrato, percentual, percentual anterior, responsável, data e o SHA-256 do token) e uma linha na fila `sacp.erp_followups`. Se algo falhar, nada é gravado.
+  2. **Depois da confirmação** (worker em `server/application/erpFollowupWorker.ts`, iniciado em `server/index.ts`): a cada `ERP_FOLLOWUP_INTERVAL_MS` (padrão 60 s), reserva um lote de até 5 pendências por 5 minutos e grava o acompanhamento do item em `dbo.GEACOMP` com `Tipo_acompanham = 'I'`, o assunto ("SACP - Comissão 2,50% autorizada" ou "SACP - Comissão alterada de 1,50% para 2,50%"), o histórico e o link (RF-019).
+  3. **Duplicidade:** o `INSERT` só acontece se não existir acompanhamento do mesmo cliente, pedido, item, tipo e link (`IF NOT EXISTS`).
+  4. **Falhas:** erro no Cigam gera nova tentativa depois de 1 min, 5 min, 15 min, 1 h e depois a cada 6 h, até 20 tentativas (cerca de 4 dias), e então `status = 'failed'`; dado que não cabe no Cigam (por exemplo, código de usuário com mais de 3 caracteres) falha na hora, sem tentar gravar.
+- **Saídas:** acompanhamento no Cigam; `status = 'sent'` na fila. A resposta da confirmação (RF-009) não muda.
+- **Fluxo principal:** usuário confirma a comissão (RF-008/RF-009) → evento e fila gravados → em até cerca de um intervalo, o acompanhamento aparece no item do pedido no Cigam.
+- **Fluxos alternativos:**
+  - A1. Cigam indisponível: a comissão fica salva no REPTEC e o envio é repetido conforme o passo 4.
+  - A2. Reenvio de um item que falhou ou revogação de links: feitos por SQL no REPTEC (SSMS), conforme [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md), seções 5 e 6. A aplicação não tem tela para isso.
+  - A3. Chave desligada: nada é gravado no histórico nem na fila; vale a substituição sem histórico (RN-012).
+- **Exceções:** não há mensagem ao usuário. Os erros ficam nos logs `erp_followup.retry`, `erp_followup.gave_up`, `erp_followup.invalid`, `erp_followup.queue_update_failed` e `erp_followup.batch_failed`, só com códigos de erro, sem dados do pedido nem o link.
+- **Pós-condições:** é a única escrita do SACP no Cigam (RN-016). O histórico em `sacp.authorization_events` não é alterado pela aplicação.
+- **RN relacionadas:** RN-011, RN-012, RN-016, RN-023.
+- **Critérios de aceitação:**
+  - Dada a chave ligada, quando um item é confirmado, então existem um evento e uma linha na fila gravados na mesma transação da autorização.
+  - Dado o Cigam indisponível, quando o worker tenta gravar, então a pendência volta para nova tentativa e, depois de 20 tentativas, fica como falha definitiva.
+  - Dada a chave desligada, então nenhuma linha é gravada em `sacp.authorization_events` nem em `sacp.erp_followups`.
+- **Evidências:** `server/application/authorizeItems.ts`; `server/infra/reptecRepository.ts` (`recordEvent`); `server/application/erpFollowupWorker.ts`; `server/infra/followupQueueRepository.ts`; `server/infra/cigamFollowupWriter.ts`; `server/domain/followup.ts`; `server/config/env.ts`; `sql/migrations/004_acompanhamento_cigam.sql`; testes `server/domain/followup.test.ts`, `server/application/erpFollowupWorker.test.ts`, `server/application/authorizeItems.test.ts`, `server/config/env.test.ts`.
+- **Situação:** implementado e desligado por padrão. Foi configurado só em teste local, apontando para o banco de homologação do Cigam; a gravação real na `GEACOMP` **não foi conferida**. Ligar em produção depende da validação com o suporte do ERP (`Campo26`/`Campo39` e a trigger de CRM da `GEACOMP`), da permissão de `INSERT` pelo DBA e da publicação do domínio público. Desenho completo em [acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md).
+
+### RF-019 — Link público da comissão (sem login)
+
+- **Objetivo:** permitir que quem lê o acompanhamento no Cigam abra os detalhes da linha autorizada sem entrar no SACP.
+- **Atores:** qualquer pessoa com o link (sem sessão); a decisão do negócio (2026-12-14) é que quem chega ao link já passou pelo controle de acesso do Cigam.
+- **Pré-condições:** `ERP_FOLLOWUP_ENABLED=true`; evento gravado pelo RF-018; página `/comissao/` publicada no domínio público.
+- **Entradas:** link `https://<domínio público>/comissao/#<token>`. O token fica no fragmento (`#`), que o navegador não envia ao servidor; a página manda o token no corpo de `POST /api/public/commission-view` (`{ "token": "<token>" }`).
+- **Processamento:** valida o formato do token, calcula o SHA-256 e busca o evento pelo hash (o banco não guarda o token); recusa link revogado; informa se a comissão foi substituída depois (`supersededAt`). Limites por IP: 30 tokens inválidos e 300 consultas a cada 15 minutos. Respostas com `Cache-Control: no-store`, `Referrer-Policy: no-referrer` e `X-Robots-Tag: noindex`. O token não vai para o log.
+- **Saídas:** `200` com só a linha do token, como foi confirmada: pedido, item, data do pedido, cliente, representante, material, especificador, descrição, quantidade, total do item, percentual, percentual anterior, nome de quem lançou, data da confirmação e `supersededAt`. O código do usuário que confirmou não é exposto.
+- **Fluxo principal:** usuário clica no link no acompanhamento do Cigam → "Carregando a comissão…" → card com "Pedido #…", "Emissão", selo do percentual ("Comissão autorizada"), cliente e representante, item, "Quantidade", "Total do item", "Percentual anterior" (quando houver) e "Lançada por … em …".
+- **Fluxos alternativos:** A1. Comissão substituída depois: aviso "Comissão substituída" com a data da alteração; o card continua com a comissão daquela vez.
+- **Exceções:**
+
+| Situação | HTTP / `code` | Mensagem |
+|---|---|---|
+| Token malformado, inexistente ou revogado | 404 `NOT_FOUND` | "Link inválido ou indisponível." (a tela mostra "Link inválido ou indisponível" e orienta abrir o endereço completo a partir do acompanhamento no Cigam) |
+| Chave `ERP_FOLLOWUP_ENABLED` desligada | 404 `NOT_FOUND` | A mesma mensagem, sem consultar o banco |
+| Limite por IP | 429 `RATE_LIMITED` + `Retry-After` | "Muitas tentativas. Tente novamente em alguns minutos." (tela: "Muitas consultas em pouco tempo. Aguarde alguns minutos e tente novamente.") |
+| Outra falha | Tela | "Não foi possível carregar a comissão" / "Serviço temporariamente indisponível. Tente novamente em instantes." com "Tentar novamente" |
+
+- **Pós-condições:** nenhuma alteração de dados; consultas negadas são registradas em `public_link.not_found` e `public_link.rate_limited` (sem o token).
+- **RN relacionadas:** RN-012, RN-016, RN-023.
+- **Critérios de aceitação:**
+  - Dado um link válido, então a página mostra só a linha daquele link.
+  - Dado um token inválido, inexistente ou revogado, ou a chave desligada, então a resposta é o mesmo `404` genérico.
+  - Dada uma comissão substituída depois do link, então a página mostra o aviso "Comissão substituída" e a comissão daquela vez.
+- **Evidências:** `server/application/publicCommissionView.ts`; `server/application/linkToken.ts`; `server/http/routes.ts` (`/public/commission-view`); `server/infra/reptecRepository.ts` (`findPublicView`); `comissao/index.html`; `src/public/main.tsx`; `src/screens/PublicCommissionScreen.tsx`; testes `server/http/app.test.ts` ("link público"), `src/lib/publicCommission.test.ts`. Tela em [../03-processos-design/interfaces.md](../03-processos-design/interfaces.md), seção 10; contrato em [../04-arquitetura/api.md](../04-arquitetura/api.md), seção 6.5.
+- **Situação:** implementado e desligado por padrão. A página foi redesenhada em 2026-12-15 e validada no navegador em 320, 360, 375, 412 px e desktop, com dados fictícios. Domínio público e HTTPS: Pendentes de validação. O link não expira; só é revogado por SQL. Riscos da rota pública em [../01-gestao/riscos.md](../01-gestao/riscos.md).
+
 ## 4. Planejado (não implementado)
+
+As linhas de RF033 e do campo "Acompanhamento" ficam nesta tabela para registro: desde 2026-12-15 elas estão implementadas (RF-018 e RF-019), mas desligadas por padrão.
 
 | Origem na ERS | Descrição | Status |
 |---|---|---|
@@ -555,8 +623,8 @@ Convenções:
 | Etapa 3 — RF042 | Relatório integrado de pedidos, itens, autorizações, NF e liquidações | Planejado |
 | ERS UC007 | Consultar faturamento e liquidação | Planejado |
 | ERS RF013 | Verificar relação entre total faturado e total do pedido | Não implementado (prioridade "A validar" na ERS) |
-| ERS RF033 | Identificar "acompanhamentos" gerados pela aplicação no ERP | Não implementado: o SACP grava apenas em `sacp.authorizations` (REPTEC); não há gravação de acompanhamento no Cigam |
-| ERS §10 — campo "Acompanhamento" (integração ERP) | Registro estruturado de acompanhamento integrado ao ERP | Não implementado — Pendente de validação se ainda é desejado |
+| ERS RF033 | Identificar "acompanhamentos" gerados pela aplicação no ERP | Implementado (RF-018): o acompanhamento do item é gravado em `dbo.GEACOMP` com o assunto iniciado por "SACP -". Desligado por padrão (`ERP_FOLLOWUP_ENABLED=false`); gravação real no Cigam não testada |
+| ERS §10 — campo "Acompanhamento" (integração ERP) | Registro estruturado de acompanhamento integrado ao ERP | Implementado (RF-018 e RF-019), nas mesmas condições da linha anterior |
 | ERS RF032 | Relatório de "pedidos com autorizações diferenciadas" | Parcialmente atendido pelo RF-012 (relatório de itens com comissão > 0%); critério de "diferenciada" Pendente de validação |
 
 ## 5. Divergências em relação à ERS v1.0
@@ -564,7 +632,7 @@ Convenções:
 | Tema | ERS v1.0 | Implementação | Evidência |
 |---|---|---|---|
 | Pesquisa | RN001: exclusivamente pelo número do pedido | Semana corrente por padrão, período, representante e cliente, além do número | `server/application/listOrders.ts` |
-| Controles elegíveis | §18: `20`, `17`, `15`, `16`, `25` | `20`, `15`, `16`, `17`, `25`, `30`, `50` | `server/domain/eligibility.ts` |
+| Controles elegíveis | §18: `20`, `17`, `15`, `16`, `25` | `20`, `15`, `16`, `17`, `25`, `30`, `50`, `21`, `55`, `56`, `35`, `40` (RN-003), lendo só a linha principal do item (`Sequencia_dia = 0`) | `server/domain/eligibility.ts`; `server/infra/cigamRepository.ts` |
 | Autorizador | RF003: inicialmente uma única pessoa | Perfis do cadastro central (Autorizador e Administrador) | `server/domain/roles.ts` |
 | Relatório | Etapa 2 (futura); §18 diz que permanece futuro | Implementado para todos os perfis, com XLSX | `server/application/commissionReport.ts` |
 | Reautenticação | Pendente ("senha ou sessão suficiente?") | Senha Cigam exigida a cada confirmação | `server/application/authorizeItems.ts` |
@@ -573,3 +641,6 @@ Convenções:
 | Pedido inexistente (CA002) | Mensagem de "não localizado" | Pesquisa vazia: "Nenhum pedido encontrado"; detalhe vazio: "Sem itens elegíveis" | `src/screens/OrderSearchScreen.tsx`; `src/screens/OrderDetailScreen.tsx` |
 | Exclusões | Não previstas | Cliente `101` e prefixo `CT` excluídos | `server/domain/eligibility.ts` |
 | Gestão de usuários | Não prevista | Tela Usuários para Administrador | `src/screens/UsersScreen.tsx` |
+| Escrita no Cigam | §1, §18 e RN007: nenhuma escrita no Cigam | Com `ERP_FOLLOWUP_ENABLED=true`, inclusão do acompanhamento do item em `dbo.GEACOMP` (única escrita; RF-018). Desligado por padrão | `server/infra/cigamFollowupWriter.ts` |
+| Histórico do percentual | §10 e §18: substituição sem histórico | Com a chave ligada, cada confirmação fica em `sacp.authorization_events`, com o percentual anterior; sem a chave, substituição sem histórico | `server/infra/reptecRepository.ts` (`recordEvent`) |
+| Link público | Não previsto | Página sem login com a linha autorizada, aberta pelo acompanhamento no Cigam (RF-019) | `server/application/publicCommissionView.ts`; `src/screens/PublicCommissionScreen.tsx` |
