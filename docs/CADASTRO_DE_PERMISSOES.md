@@ -50,8 +50,8 @@ A partir da migração 003, o banco exige o **login em maiúsculas** em todos os
 | Perfil | Nível | Pode |
 |---|---|---|
 | Consulta | 10 | Só gerar e exportar (XLSX) o relatório de comissões lançadas |
-| Autorizador | 20 | Pesquisar pedidos e itens, informar e confirmar o percentual de comissão, e o relatório |
-| Administrador | 30 | Tudo do Autorizador, e também gerenciar os usuários do SACP pela tela **Usuários** |
+| Autorizador | 20 | Buscar o pedido pelo número completo, ver os itens e informar e confirmar o percentual de comissão (sem lista de pedidos e sem relatório) |
+| Administrador | 30 | Pesquisa de pedidos com lista e todos os filtros, autorização, relatório e gestão dos usuários do SACP pela tela **Usuários** |
 
 O administrador inicial é `CLERISTONL`.
 
