@@ -16,6 +16,8 @@ export interface AppDeps extends AuthDeps {
   logger: Logger;
   healthCheck: () => Promise<{ reptec: 'ok' | 'unavailable'; cigam: 'ok' | 'unavailable' }>;
   appOrigin?: string;
+  /** Acompanhamento no Cigam ligado (ERP_FOLLOWUP_ENABLED). */
+  followup?: { publicBaseUrl: string };
   trustProxy?: TrustProxy;
   /** Relógio injetável (rate limit). */
   now?: () => number;
@@ -42,6 +44,8 @@ export function createApp(deps: AppDeps): Express {
     adminPeople: limiter(60),
     adminCigamUsers: limiter(60),
     reports: limiter(60),
+    publicLinks: limiter(300),
+    publicLinkFailures: limiter(30),
   };
   const cleanupMs = deps.rateLimitCleanupMs ?? 60_000;
   if (cleanupMs > 0) Object.values(limiters).forEach((item) => item.startCleanup(cleanupMs));
