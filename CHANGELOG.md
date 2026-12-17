@@ -2,11 +2,13 @@
 
 Todas as mudanças relevantes do SACP são registradas aqui, no formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
-O projeto ainda **não tem versões publicadas**: `package.json` está em `0.0.0` e não há tags no Git. Quando houver releases, use [Semantic Versioning](https://semver.org/lang/pt-BR/).
+O projeto usa [Semantic Versioning](https://semver.org/lang/pt-BR/), com tags `vX.Y.Z` no Git.
 
-As mudanças abaixo foram registradas no Git entre 2026-12-09 e 2026-12-14 (ver `git log`) e ainda não fazem parte de uma versão publicada.
+A versão 0.1.0 reúne as mudanças registradas no Git entre 2026-12-09 e 2026-12-17.
 
 ## [Não lançado]
+
+## [0.1.0] - 2026-12-17
 
 ### Added
 
