@@ -28,6 +28,16 @@ export default defineConfig({
       },
     },
   },
+  // Duas páginas: o SACP (index.html) e a página pública do link do acompanhamento (comissao/index.html),
+  // que não carrega o restante do sistema e é a única publicada fora da rede.
+  build: {
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        comissao: fileURLToPath(new URL('./comissao/index.html', import.meta.url)),
+      },
+    },
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

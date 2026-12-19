@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { User } from '../domain/types.js';
 import { authorizerUser, eligibleItem, fakeCigamAuth, fakeCigamRepo, fakeReptecRepo, fakeAccessRepo, viewerUser } from '../test/fakes.js';
@@ -143,5 +144,35 @@ describe('authorizeItems', () => {
       expect(e.code).toBe('VALIDATION');
     }
     expect((deps.cigamAuth as unknown as { calls: number }).calls).toBe(0);
+  });
+
+  describe('acompanhamento no Cigam ligado', () => {
+    const followup = { publicBaseUrl: 'https://sacp.example' };
+
+    it('registra histórico, link e fila na mesma transação, com o percentual anterior', async () => {
+      const { deps, reptec } = setup({ '2': 1.5 });
+      await authorizeItems({ ...deps, followup }, { user, body: body([entry('1'), entry('2', 3)], { confirmReplacement: true }) });
+      expect(reptec.events.map((e) => [e.event.write.item.item_sequence, e.event.write.percent, e.event.previousPercent]))
+        .toEqual([['1', 2.5, null], ['2', 3, 1.5]]);
+      for (const { event } of reptec.events) {
+        const match = /^https:\/\/sacp\.example\/comissao\/#([A-Za-z0-9_-]{43})$/.exec(event.link);
+        expect(match).not.toBeNull();
+        // O banco guarda só o hash do token.
+        expect(event.tokenHash.equals(createHash('sha256').update(match![1]).digest())).toBe(true);
+      }
+      expect(new Set(reptec.events.map((e) => e.event.link)).size).toBe(2);
+    });
+
+    it('conflito sem confirmação não grava histórico nem fila', async () => {
+      const { deps, reptec } = setup({ '1': 1.5 });
+      await failure(authorizeItems({ ...deps, followup }, { user, body: body([entry('1')]) }));
+      expect(reptec.events).toHaveLength(0);
+    });
+  });
+
+  it('acompanhamento desligado: autoriza como antes, sem histórico', async () => {
+    const { deps, reptec } = setup();
+    await authorizeItems(deps, { user, body: body([entry('1')]) });
+    expect(reptec.events).toHaveLength(0);
   });
 });

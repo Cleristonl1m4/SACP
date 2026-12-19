@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildReplacementConflict } from './conflict.js';
 import { ELIGIBLE_CONTROLS, isEligibleControl, isExcludedCustomer, isExcludedOrder } from './eligibility.js';
 import { isValidPercent } from './percent.js';
-import { accessLoginKey, canAuthorize, roleFromProfile } from './roles.js';
+import { accessLoginKey, canAuthorize, canBrowseOrders, canViewReport, roleFromProfile } from './roles.js';
 import { escapeLike, isValidLineSequence, isValidOrderNumber, looksLikeEmail } from './validation.js';
 
 describe('percentual', () => {
@@ -12,11 +12,12 @@ describe('percentual', () => {
 
 describe('elegibilidade', () => {
   it('lista os controles elegíveis', () => {
-    expect([...ELIGIBLE_CONTROLS]).toEqual(['20', '15', '16', '17', '25', '30', '50']);
+    expect([...ELIGIBLE_CONTROLS]).toEqual(['20', '15', '16', '17', '25', '30', '50', '21', '55', '56', '35', '40']);
     expect(isEligibleControl('15')).toBe(true);
     expect(isEligibleControl('30')).toBe(true);
     expect(isEligibleControl('50 ')).toBe(true);
-    expect(isEligibleControl('55')).toBe(false);
+    for (const control of ['21', '55', '56', '35', '40']) expect(isEligibleControl(control)).toBe(true);
+    expect(isEligibleControl('22')).toBe(false);
     expect(isEligibleControl('99')).toBe(false);
   });
 
@@ -54,6 +55,16 @@ describe('perfis do cadastro de acesso', () => {
     expect(canAuthorize('autorizador')).toBe(true);
     expect(canAuthorize('consulta')).toBe(false);
     expect(canAuthorize(undefined)).toBe(false);
+    // Lista de pedidos e filtros de representante, cliente e período: só o Administrador.
+    expect(canBrowseOrders('administrador')).toBe(true);
+    expect(canBrowseOrders('autorizador')).toBe(false);
+    expect(canBrowseOrders('consulta')).toBe(false);
+    expect(canBrowseOrders(undefined)).toBe(false);
+    // Relatório de comissões: Administrador e Consulta; o Autorizador não acessa.
+    expect(canViewReport('administrador')).toBe(true);
+    expect(canViewReport('consulta')).toBe(true);
+    expect(canViewReport('autorizador')).toBe(false);
+    expect(canViewReport(undefined)).toBe(false);
   });
   it('chave do cadastro é o login Cigam em maiúsculas, sem espaços nas pontas', () => {
     expect(accessLoginKey(' cleristonl ')).toBe('CLERISTONL');

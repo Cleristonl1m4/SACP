@@ -20,6 +20,15 @@ const lanEnv = lan
       API_PROXY_TARGET: process.env.API_PROXY_TARGET || `http://127.0.0.1:${process.env.API_PORT || 3001}`,
     }
   : {};
+// --cigam=homolog | --cigam=producao: escolhe o banco do Cigam (npm run dev:homolog / dev:producao).
+// A variável do processo tem precedência sobre o CIGAM_DB_NAME do .env (o dotenv não sobrescreve).
+const CIGAM_DATABASES = { homolog: 'CIGAM_HOMOLOG', producao: 'CIGAM' };
+const cigamArg = process.argv.find((arg) => arg.startsWith('--cigam='))?.slice('--cigam='.length);
+if (cigamArg !== undefined && !(cigamArg in CIGAM_DATABASES)) {
+  process.stderr.write(`--cigam inválido: "${cigamArg}". Use --cigam=homolog ou --cigam=producao.\n`);
+  process.exit(1);
+}
+const cigamEnv = cigamArg ? { CIGAM_DB_NAME: CIGAM_DATABASES[cigamArg] } : {};
 const npm = isWindows ? 'npm.cmd' : 'npm';
 
 const processes = [
@@ -70,6 +79,7 @@ for (const { name, script, color } of processes) {
     env: {
       ...process.env,
       ...lanEnv,
+      ...cigamEnv,
       ...(process.env.NO_COLOR || !process.stdout.isTTY ? {} : { FORCE_COLOR: '1' }),
     },
   });
@@ -81,6 +91,12 @@ for (const { name, script, color } of processes) {
     shutdown(code ?? 1);
   });
   children.push(child);
+}
+
+if (cigamArg === 'producao') {
+  process.stdout.write('\n\x1b[41m\x1b[97m ATENÇÃO \x1b[0m Banco do Cigam: CIGAM (PRODUÇÃO). Autorizações e acompanhamentos usam dados reais.\n\n');
+} else if (cigamArg === 'homolog') {
+  process.stdout.write('\nBanco do Cigam: CIGAM_HOMOLOG (homologação).\n\n');
 }
 
 if (lan) {

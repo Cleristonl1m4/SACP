@@ -2,9 +2,9 @@
 
 Aplicação web interna, Mobile First, para formalizar e rastrear as **comissões diferenciadas negociadas por item de pedido**. O gestor consulta os pedidos de venda do ERP Cigam e informa a comissão acordada/final de cada item. Ele confirma com a própria senha do Cigam, e a autorização fica registrada no banco REPTEC, com responsável e data/hora. A equipe de apuração consulta e exporta essas autorizações em um relatório.
 
-O SACP **não grava nada no Cigam**, não consulta a comissão anterior e não calcula nem paga comissões.
+O SACP **não altera a comissão no Cigam**, não consulta a comissão anterior e não calcula nem paga comissões. A única escrita no Cigam é opcional e vem **desligada por padrão**: com `ERP_FOLLOWUP_ENABLED=true`, cada confirmação inclui um acompanhamento no item do pedido (`GEACOMP`) com um link público para a comissão ([acompanhamento no Cigam](docs/04-arquitetura/acompanhamento-cigam.md)).
 
-> **Status:** MVP funcional em desenvolvimento. Classificação: **uso interno** (veja [SECURITY.md](SECURITY.md)).
+> **Status:** MVP em produção (informado em 2026-12-15; data e versão Pendentes de validação), em validação com a gestora de projetos. O acompanhamento no Cigam está desligado e pendente de homologação. Classificação: **uso interno** (veja [SECURITY.md](SECURITY.md)).
 
 ## Contexto
 
@@ -32,7 +32,7 @@ flowchart LR
     U["Usuário (navegador ou celular)"] --> W["Frontend SPA<br/>React + Vite"]
     W -->|"/api (JSON, cookie de sessão)"| A["API SACP<br/>Node.js + Express"]
     A -->|"login e reautenticação"| L["API de login Cigam"]
-    A -->|"somente leitura"| C[("Banco CIGAM<br/>SQL Server")]
+    A -->|"leitura (e acompanhamento, se ligado)"| C[("Banco CIGAM<br/>SQL Server")]
     A -->|"leitura e escrita"| R[("Banco REPTEC<br/>SQL Server")]
 ```
 
@@ -74,6 +74,15 @@ npm run dev             # API na porta 3001 e frontend em http://localhost:5173
 
 `npm run dev` sobe a API e o Vite no mesmo terminal. O Vite encaminha `/api` à API local, e `Ctrl+C` encerra os dois.
 
+### Escolher o banco do Cigam (homologação ou produção)
+
+```sh
+npm run dev:homolog    # REPTEC + CIGAM_HOMOLOG
+npm run dev:producao   # REPTEC + CIGAM (dados reais)
+```
+
+`npm run dev` usa o `CIGAM_DB_NAME` do `.env` ou, sem ele, `CIGAM_HOMOLOG`. Para combinar com a rede local: `npm run dev:lan -- --cigam=homolog`. Ao subir, a API registra no log `db.config` com os bancos em uso.
+
 As variáveis de ambiente estão em [configuração](docs/07-infraestrutura-implantacao/configuracao.md). Build, deploy, migrations e rollback estão em [implantação](docs/07-infraestrutura-implantacao/implantacao.md).
 
 ### Acesso por outros computadores da rede interna
@@ -109,7 +118,7 @@ A estratégia de testes, os casos e o último resultado estão em [qualidade e t
 ## API e integrações
 
 - Endpoints, autenticação, perfis e códigos de erro: [api.md](docs/04-arquitetura/api.md) e [openapi.yaml](docs/04-arquitetura/openapi.yaml).
-- Cigam (login e leitura) e REPTEC: [integrações](docs/04-arquitetura/integracoes.md) e [banco de dados](docs/04-arquitetura/banco-dados.md).
+- Cigam (login, leitura e acompanhamento opcional) e REPTEC: [integrações](docs/04-arquitetura/integracoes.md) e [banco de dados](docs/04-arquitetura/banco-dados.md).
 
 ## Documentação
 
@@ -117,7 +126,7 @@ O portal da documentação ([docs/README.md](docs/README.md)) reúne gestão, re
 
 ## Contribuição e segurança
 
-- Como contribuir: [CONTRIBUTING.md](CONTRIBUTING.md). Histórico de mudanças: [CHANGELOG.md](CHANGELOG.md).
+- Como contribuir: [manual do desenvolvedor](docs/08-manuais/manual-desenvolvedor.md). Histórico de mudanças: [CHANGELOG.md](CHANGELOG.md).
 - Política de segurança e comunicação de vulnerabilidades: [SECURITY.md](SECURITY.md).
 
 ## Licença e responsáveis

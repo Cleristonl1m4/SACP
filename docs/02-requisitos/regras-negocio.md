@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Regras de negócio |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -26,7 +26,7 @@ Este documento consolida as regras de negócio (RN) do SACP como aplicadas pelo 
 
 - **Origem:** arquivo e símbolo onde a regra é aplicada (ou o documento de onde veio).
 - **Status:** Confirmado | Inferido | Pendente de validação | Planejado | Não implementado.
-- RN-001 a RN-018 seguem o catálogo provisório do projeto. RN-019 a RN-027 foram acrescentadas por este documento para regras encontradas no código e ainda não catalogadas.
+- RN-001 a RN-018 seguem o catálogo provisório do projeto. RN-019 a RN-028 foram acrescentadas por este documento para regras encontradas no código e ainda não catalogadas.
 - Uma regra pode aparecer em mais de uma categoria; ela é listada na categoria predominante.
 
 ## 2. Regras comerciais
@@ -35,18 +35,19 @@ Este documento consolida as regras de negócio (RN) do SACP como aplicadas pelo 
 |---|---|---|---|---|
 | RN-001 | Período padrão e limites da pesquisa | Sem filtros, a pesquisa lista pedidos de segunda-feira da semana corrente até hoje; período escolhido de até 366 dias; no máximo 1.000 pedidos (os mais recentes) | `server/infra/cigamRepository.ts` (`listOrders`); `server/domain/eligibility.ts` (`ORDER_PERIOD_LIMIT`); `server/application/period.ts` (`MAX_PERIOD_DAYS`) | Confirmado |
 | RN-002 | Busca por número ignora o período | Com número informado, a busca vale para qualquer data (até hoje) e traz no máximo 100 pedidos (os mais recentes) | `server/application/listOrders.ts`; `server/infra/cigamRepository.ts`; `server/domain/eligibility.ts` (`ORDER_SEARCH_LIMIT`) | Confirmado |
-| RN-003 | Itens elegíveis por controle | Só são apresentados e autorizados itens com `FAITEMPE.Controle` em {20, 15, 16, 17, 25, 30, 50} e material existente em `ESMATERI` | `server/domain/eligibility.ts` (`ELIGIBLE_CONTROLS`); `server/infra/cigamRepository.ts` (`ELIGIBLE_CONTROL_SQL`) | Confirmado (o significado de cada controle é Pendente de validação) |
+| RN-003 | Itens elegíveis por controle | Só são apresentados e autorizados itens com `FAITEMPE.Controle` em {20, 15, 16, 17, 25, 30, 50, 21, 55, 56, 35, 40} e material existente em `ESMATERI`. De cada item, lê-se só a linha principal (`FAITEMPE.Sequencia_dia = 0`): a FAITEMPE guarda linhas adicionais da mesma `Sequencia` (`Sequencia_dia` 1, 2…), que duplicavam o item | `server/domain/eligibility.ts` (`ELIGIBLE_CONTROLS`); `server/infra/cigamRepository.ts` (`ELIGIBLE_ITEM_SQL`) | Confirmado (o significado de cada controle, e a linha `Sequencia_dia = 0` como principal, são Pendentes de validação com o suporte do ERP) |
 | RN-004 | Pedido só com item elegível | Pedido sem itens, ou só com itens de outros controles, não aparece na pesquisa | `server/infra/cigamRepository.ts` (`HAS_ELIGIBLE_ITEM_SQL`) | Confirmado |
 | RN-005 | Cliente 101 excluído | Pedidos com `FAPEDIDO.Cd_cliente` = 101 não aparecem, não têm itens exibidos e não podem ser autorizados | `server/domain/eligibility.ts` (`EXCLUDED_CUSTOMER_CODES`); `server/infra/cigamRepository.ts`; `server/application/authorizeItems.ts` | Confirmado (motivo Pendente de validação) |
 | RN-006 | Prefixo `CT` excluído | Pedidos cujo número começa com `CT` ficam fora da pesquisa, dos itens, do relatório e da autorização | `server/domain/eligibility.ts` (`EXCLUDED_ORDER_PREFIXES`); `server/infra/cigamRepository.ts`; `server/infra/reptecRepository.ts` (`COMMISSION_REPORT_SQL`); `server/application/authorizeItems.ts` | Confirmado (motivo Pendente de validação) |
 | RN-007 | Chave do item | A autorização é identificada por `Cd_pedido` + `Sequencia`; há no máximo uma autorização vigente por item | `sql/migrations/001_create_sacp_schema.sql` (`UQ_authorizations_order_item`); `server/application/getOrderItems.ts` | Confirmado |
 | RN-008 | Percentual é a comissão final | O valor informado é a comissão acordada/final do item, não um acréscimo; o SACP não consulta comissão anterior do ERP | ERS §5.1; `src/screens/OrderDetailScreen.tsx` (rótulo "Comissão acordada (%)") | Confirmado |
 | RN-011 | Registro por item; coletiva em transação | Cada item gera um registro; a confirmação de vários itens é gravada numa transação única (tudo ou nada) | `server/application/authorizeItems.ts`; `server/infra/reptecRepository.ts` (`transaction`) | Confirmado |
-| RN-012 | Substituição só com confirmação, sem histórico | Item já autorizado exige confirmação explícita; a substituição sobrescreve percentual, responsável, retrato dos dados e data; o valor anterior não é mantido | `server/application/authorizeItems.ts`; `server/infra/reptecRepository.ts` (`save`, modo `update`) | Confirmado |
-| RN-014 | Perfis e permissões | Consulta: só relatório (e XLSX). Autorizador: pesquisa, itens, autorização e relatório. Administrador: tudo do Autorizador e gestão de usuários | `server/domain/roles.ts`; `server/http/middlewares.ts`; `src/lib/roles.ts`; `docs/CADASTRO_DE_PERMISSOES.md` §3 | Confirmado |
-| RN-016 | Nenhuma escrita no Cigam | O SACP só lê o Cigam (pedidos, itens, usuários); grava apenas no REPTEC | `server/application/ports.ts` (`CigamRepository`, `CigamUserDirectory`); `server/infra/cigamRepository.ts`; `server/infra/cigamUserDirectory.ts` | Confirmado (Inferido quanto ao privilégio do usuário de banco: depende da configuração) |
+| RN-012 | Substituição só com confirmação | Item já autorizado exige confirmação explícita; a substituição sobrescreve percentual, responsável, retrato dos dados e data em `sacp.authorizations`. Com `ERP_FOLLOWUP_ENABLED=true`, cada confirmação (inclusive o percentual anterior) fica também em `sacp.authorization_events`; sem a chave, o valor anterior não é mantido | `server/application/authorizeItems.ts`; `server/infra/reptecRepository.ts` (`save`, modo `update`) | Confirmado |
+| RN-014 | Perfis e permissões | Consulta: só relatório (e XLSX). Autorizador: pesquisa só pelo número completo do pedido, itens e autorização, sem relatório (RN-028). Administrador: lista e todos os filtros de pedidos, itens, autorização, relatório e gestão de usuários | `server/domain/roles.ts`; `server/http/middlewares.ts`; `src/lib/roles.ts`; `docs/CADASTRO_DE_PERMISSOES.md` §3 | Confirmado |
+| RN-016 | Escrita no Cigam só no acompanhamento | O SACP lê o Cigam (pedidos, itens, usuários) e grava no REPTEC. A única escrita no Cigam é a inclusão do acompanhamento do item em `dbo.GEACOMP`, com `ERP_FOLLOWUP_ENABLED=true` ([acompanhamento-cigam.md](../04-arquitetura/acompanhamento-cigam.md)) | `server/application/ports.ts` (`CigamRepository`, `CigamUserDirectory`, `CigamFollowupWriter`); `server/infra/cigamRepository.ts`; `server/infra/cigamUserDirectory.ts`; `server/infra/cigamFollowupWriter.ts` | Confirmado (o usuário de banco do Cigam tem mais privilégio que o necessário: ver [banco-dados.md](../04-arquitetura/banco-dados.md), seção 11) |
 | RN-017 | Regras do relatório | Só comissão > 0%; um registro por item (último lançamento); filtro pela data de lançamento na hora de Brasília; padrão do dia 1º do mês até hoje; ≤ 366 dias; ≤ 5.000 linhas; XLSX bloqueado quando limitado | `server/application/commissionReport.ts`; `server/infra/reptecRepository.ts`; `server/http/routes.ts`; `src/lib/report.ts` (`defaultReportFilters`) | Confirmado |
 | RN-018 | Gestão de usuários | Só administrador ativo do perfil de nível mais alto gerencia; concede e altera apenas até o próprio nível; não altera quem tem nível maior; não altera o próprio acesso; o projeto nunca fica sem administrador ativo; homônimo exige confirmação; login único no projeto e uma pessoa por projeto; tudo vai para `ACESSO_Historico`; não há exclusão (desativar em vez de apagar) | `sql/migrations/003_acesso_gestao_usuarios.sql`; `server/application/adminUsers.ts`; `server/infra/accessAdminRepository.ts`; `docs/CADASTRO_DE_PERMISSOES.md` §4.2 | Confirmado |
+| RN-028 | Restrições do Autorizador | (a) Pesquisa: o Autorizador não vê a lista de pedidos da semana nem de um período e não usa os filtros de período, representante e cliente; a tela mostra só o campo Pedido e nada é listado antes da busca. A busca é pelo **número completo** (igualdade, não trecho), para que um trecho como "3" não liste os pedidos recentes. Na API, `GET /api/orders` sem número responde 400 "Informe o número do pedido." e os demais filtros são ignorados. (b) Relatório: o Autorizador não acessa o relatório de comissões nem o XLSX; a aba some e a API responde 403. A lista, os filtros e o relatório ficam com o Administrador (o relatório também com o Consulta) | `server/domain/roles.ts` (`canBrowseOrders`, `canViewReport`); `server/application/listOrders.ts` (`numberOnly`); `server/infra/cigamRepository.ts` (`exactNumber`); `server/http/middlewares.ts` (`reportReader`); `server/http/routes.ts`; `src/lib/roles.ts`; `src/App.tsx`; `src/screens/OrderSearchScreen.tsx` | Confirmado (decisão do gestor do produto em 2026-12-14) |
 | RN-023 | Retrato dos dados na autorização | Ao gravar, o SACP copia do Cigam cliente, representante, data e total do pedido, material, descrição, especificador, quantidade, preço e total do item, além do responsável (código e nome Cigam) e da data/hora UTC; o relatório usa esse retrato, sem reler o Cigam | `server/infra/reptecRepository.ts` (`save`, `COMMISSION_REPORT_SQL`); `sql/migrations/001_create_sacp_schema.sql` | Confirmado |
 
 ## 3. Validações técnicas
@@ -82,12 +83,13 @@ Este documento consolida as regras de negócio (RN) do SACP como aplicadas pelo 
 
 ### RN-003 — Itens elegíveis
 
-- A ERS registrou os controles `20`, `17`, `15`, `16` e `25`; o código inclui também `30` e `50`. A inclusão é Confirmada no código; a justificativa de negócio é Pendente de validação.
+- A ERS registrou os controles `20`, `17`, `15`, `16` e `25`; o código inclui também `30` e `50` e, desde 2026-12-14, `21`, `55`, `56`, `35` e `40`. A inclusão é Confirmada no código; a justificativa de negócio é Pendente de validação.
 - A ERS pede excluir itens cancelados (RN004 da ERS). A implementação não tem regra explícita de "cancelado": a exclusão acontece pelo filtro de controle. Que os controles fora da lista correspondem a itens cancelados é **Inferido** e Pendente de validação.
 
 ### RN-012 e RN-023 — Substituição e retrato
 
 - A substituição atualiza o registro existente; por isso o relatório mostra o último lançamento, com responsável e data da substituição.
+- Com o acompanhamento ligado, o link público de uma confirmação substituída continua mostrando a comissão daquela vez, com o aviso "Comissão substituída".
 - Itens autorizados com 0% ficam gravados e aparecem no detalhe do pedido como "Autorizado", mas não entram no relatório (RN-017).
 
 ### RN-014 — Perfis
@@ -95,7 +97,7 @@ Este documento consolida as regras de negócio (RN) do SACP como aplicadas pelo 
 | Perfil | Nível no cadastro | Telas |
 |---|---|---|
 | Consulta | 10 | Relatório |
-| Autorizador | 20 | Pedidos (pesquisa, detalhe, autorização) e Relatório |
+| Autorizador | 20 | Pedidos (busca pelo número completo, detalhe, autorização); sem Relatório |
 | Administrador | 30 | Pedidos, Relatório e Usuários |
 
 Níveis conforme `sql/migrations/002_acesso_usuario_sistema.sql` e `docs/CADASTRO_DE_PERMISSOES.md` §3. A grafia do perfil precisa ser exata (`roleFromProfile`).

@@ -2,7 +2,7 @@
  * Valores de FAITEMPE.Controle elegíveis para autorização de comissão.
  * Só aparecem no SACP os pedidos com pelo menos um item nesses controles.
  */
-export const ELIGIBLE_CONTROLS: readonly string[] = ['20', '15', '16', '17', '25', '30', '50'];
+export const ELIGIBLE_CONTROLS: readonly string[] = ['20', '15', '16', '17', '25', '30', '50', '21', '55', '56', '35', '40'];
 
 export function isEligibleControl(control: unknown): boolean {
   return ELIGIBLE_CONTROLS.includes(String(control ?? '').trim());

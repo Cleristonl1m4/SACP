@@ -6,12 +6,21 @@ import type { CigamRepository } from './ports.js';
 
 const FILTER_LABELS = { number: 'número', representative: 'representante', client: 'cliente' } as const;
 
+export const ORDER_NUMBER_REQUIRED_MESSAGE = 'Informe o número do pedido.';
+
+/**
+ * Lista pedidos. Com `numberOnly` (perfil Autorizador), só vale a busca pelo número
+ * completo do pedido: sem número a lista (semana atual ou período) é recusada, e
+ * representante, cliente e período são ignorados.
+ */
 export async function listOrders(
   deps: { cigam: CigamRepository },
   rawFilters: Partial<Record<Exclude<keyof OrderFilters, 'period'> | 'from' | 'to', unknown>>,
+  options: { numberOnly?: boolean } = {},
 ): Promise<OrdersOverview> {
   const filters: OrderFilters = { number: '', representative: '', client: '' };
-  for (const key of ['number', 'representative', 'client'] as const) {
+  const keys = options.numberOnly ? (['number'] as const) : (['number', 'representative', 'client'] as const);
+  for (const key of keys) {
     const raw = rawFilters[key];
     const value = typeof raw === 'string' ? raw.trim() : '';
     if (value.length > FILTER_LIMITS[key]) {
@@ -21,6 +30,11 @@ export async function listOrders(
       );
     }
     filters[key] = value;
+  }
+  if (options.numberOnly) {
+    if (!filters.number) throw new AppError('VALIDATION', ORDER_NUMBER_REQUIRED_MESSAGE);
+    // Número completo (igualdade): um trecho como "3" listaria os pedidos recentes.
+    return deps.cigam.listOrders({ ...filters, exactNumber: true });
   }
   const hasFrom = typeof rawFilters.from === 'string' && rawFilters.from.trim() !== '';
   const hasTo = typeof rawFilters.to === 'string' && rawFilters.to.trim() !== '';

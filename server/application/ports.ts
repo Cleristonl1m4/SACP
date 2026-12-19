@@ -1,3 +1,4 @@
+import type { AuthorizationSnapshot } from '../domain/followup.js';
 import type {
   AccessRecord,
   AdminProfileRecord,
@@ -38,6 +39,80 @@ export interface AuthorizationTx {
   /** Lê (com lock) as autorizações vigentes: sequência -> percentual. */
   findExisting(orderNumber: string, sequences: readonly string[]): Promise<Map<string, number>>;
   save(write: AuthorizationWrite, mode: 'insert' | 'update'): Promise<void>;
+  /**
+   * Registra a confirmação no histórico (cópia imutável da linha, com o hash do token do link
+   * público) e enfileira o acompanhamento no Cigam com o endereço completo (`link`).
+   * Só é chamado com o acompanhamento ligado (ERP_FOLLOWUP_ENABLED).
+   */
+  recordEvent(event: AuthorizationEventWrite): Promise<void>;
+}
+
+export interface AuthorizationEventWrite {
+  write: AuthorizationWrite;
+  previousPercent: number | null;
+  /** SHA-256 do token do link (o token nunca é gravado sozinho). */
+  tokenHash: Buffer;
+  /** Endereço completo do link, guardado na fila só até o envio ao Cigam. */
+  link: string;
+}
+
+/** Acompanhamento pendente, já com a cópia da linha confirmada. */
+export interface PendingFollowup {
+  eventId: string;
+  attempts: number;
+  link: string;
+  snapshot: AuthorizationSnapshot;
+}
+
+/** Fila de envio ao Cigam (sacp.erp_followups). */
+export interface FollowupQueue {
+  /**
+   * Reserva até `limit` acompanhamentos vencidos por `leaseMs` (outra instância não os pega
+   * enquanto a reserva valer) e incrementa as tentativas.
+   */
+  claimDue(limit: number, leaseMs: number): Promise<PendingFollowup[]>;
+  /** Enviado: guarda a data e apaga o link da fila. */
+  markSent(eventId: string): Promise<void>;
+  /** Nova tentativa em `nextAttemptAt`; `errorCode` é só o código, nunca a mensagem do driver. */
+  markRetry(eventId: string, nextAttemptAt: Date, errorCode: string): Promise<void>;
+  /**
+   * Desiste (dado inválido ou tentativas esgotadas): fica para análise manual.
+   * `clearLink`: apaga o link da fila (dado que nunca caberá no Cigam, não há reenvio).
+   */
+  markFailed(eventId: string, errorCode: string, options?: { clearLink?: boolean }): Promise<void>;
+}
+
+/** Registro a gravar em dbo.GEACOMP (já validado e formatado). */
+export interface GeacompRecord {
+  customerCode: string;
+  orderNumber: string;
+  itemSequence: number;
+  userCode: string;
+  /** Data (meia-noite, Brasília) e hora HHMMSS do acompanhamento. */
+  date: string;
+  time: string;
+  subject: string;
+  history: string;
+  link: string;
+}
+
+/** Gravação no Cigam: insere só se ainda não existir acompanhamento do item com o mesmo link. */
+export interface CigamFollowupWriter {
+  write(record: GeacompRecord): Promise<'inserted' | 'already_exists'>;
+}
+
+/** Linha autorizada exibida na página pública do link (sem login). */
+export interface PublicCommissionView extends Omit<AuthorizationSnapshot, 'responsibleUserId' | 'confirmedAt' | 'orderDate'> {
+  orderDate: string;
+  confirmedAt: string;
+  /** Data da confirmação seguinte do mesmo item (comissão substituída depois deste link); null se é a vigente. */
+  supersededAt: string | null;
+}
+
+/** Linha do link público: a cópia confirmada e, se houver, quando foi substituída. */
+export interface PublicLinkRecord {
+  snapshot: AuthorizationSnapshot;
+  supersededAt: Date | null;
 }
 
 export interface CommissionReportFilters {
@@ -77,6 +152,8 @@ export interface ReptecRepository {
   listCommissionReport(filters: CommissionReportFilters, take: number): Promise<CommissionReportRow[]>;
   /** Commit se `work` resolver; rollback (e relança) se lançar erro. */
   transaction<T>(work: (tx: AuthorizationTx) => Promise<T>): Promise<T>;
+  /** Linha do link público pelo hash do token; null se não existir ou estiver revogado. */
+  findPublicView(tokenHash: Buffer): Promise<PublicLinkRecord | null>;
 }
 
 export interface Session {

@@ -8,11 +8,12 @@ import { AppError } from '../application/errors.js';
 import { getOrderItems } from '../application/getOrderItems.js';
 import { listOrders } from '../application/listOrders.js';
 import { login } from '../application/login.js';
+import { getPublicCommissionView, PUBLIC_LINK_NOT_FOUND_MESSAGE } from '../application/publicCommissionView.js';
 import type { AccessAdminRepository, AuthDeps, CigamUserDirectory, CigamRepository, Logger, ReptecRepository, SessionManager } from '../application/ports.js';
-import { publicUser } from '../domain/roles.js';
+import { canBrowseOrders, publicUser } from '../domain/roles.js';
 import { createAdminRouter } from './adminRoutes.js';
 import { buildXlsx, XLSX_CONTENT_TYPE } from '../infra/xlsx.js';
-import { authorizer, createAuth, createCheckOrigin, orderReader, sameSiteOnly } from './middlewares.js';
+import { authorizer, createAuth, createCheckOrigin, orderReader, reportReader, sameSiteOnly } from './middlewares.js';
 import { normalizeIp, type RateLimiter } from './rateLimit.js';
 import './types.js';
 
@@ -28,6 +29,8 @@ export interface RouterDeps extends AuthDeps {
   cigamUsers: CigamUserDirectory;
   logger: Logger;
   appOrigin?: string;
+  /** Acompanhamento no Cigam ligado: autorizações geram histórico, link público e fila de envio. */
+  followup?: { publicBaseUrl: string };
   healthCheck: () => Promise<{ reptec: 'ok' | 'unavailable'; cigam: 'ok' | 'unavailable' }>;
   limiters: {
     loginIpFailures: RateLimiter; // por IP (somente falhas de credencial)
@@ -38,6 +41,8 @@ export interface RouterDeps extends AuthDeps {
     adminPeople: RateLimiter; // por ator em GET /api/admin/people
     adminCigamUsers: RateLimiter; // por ator em GET /api/admin/cigam-users
     reports: RateLimiter; // por usuário nas rotas /api/reports (tela e XLSX)
+    publicLinks: RateLimiter; // por IP em POST /api/public/commission-view (sem login): teto de uso
+    publicLinkFailures: RateLimiter; // por IP: só tokens inválidos/inexistentes/revogados
   };
 }
 
@@ -103,6 +108,32 @@ export function createApiRouter(deps: RouterDeps): Router {
     res.status(healthy ? 200 : 503).json({ status: healthy ? 'ok' : 'degraded', databases });
   });
 
+  // Link público da linha autorizada (sem login), aberto pelo acompanhamento do Cigam.
+  // O token vem no corpo (nunca na URL, que iria para logs e Referer) e não é registrado em log.
+  // Com o acompanhamento desligado, a rota responde o mesmo 404 sem consultar o banco
+  // (desligar a chave também é o interruptor de emergência dos links).
+  router.post('/public/commission-view', async (req, res) => {
+    res.set('X-Robots-Tag', 'noindex, nofollow');
+    if (!deps.followup) throw new AppError('NOT_FOUND', PUBLIC_LINK_NOT_FOUND_MESSAGE);
+    const ip = clientIp(req);
+    const { publicLinks, publicLinkFailures } = deps.limiters;
+    const blockedFor = Math.max(publicLinks.retryAfterSeconds(ip), publicLinkFailures.retryAfterSeconds(ip));
+    if (blockedFor) {
+      deps.logger.warn('public_link.rate_limited', { requestId: req.requestId, ip });
+      return tooMany(res, blockedFor);
+    }
+    const isNotFound = (error: unknown) => error instanceof AppError && error.code === 'NOT_FOUND';
+    try {
+      // Tokens inválidos contam no limite de falhas (reservado antes da consulta); os válidos, só no teto de uso.
+      publicLinks.record(ip);
+      const view = await withReservation([publicLinkFailures], [ip], isNotFound, () => getPublicCommissionView(deps, req.body), () => undefined);
+      return void res.json(view);
+    } catch (error) {
+      if (isNotFound(error)) deps.logger.warn('public_link.not_found', { requestId: req.requestId, ip });
+      throw error;
+    }
+  });
+
   router.post('/auth/login', checkOrigin, async (req, res) => {
     const ip = clientIp(req);
     const rawName = (req.body as { NomeUsuario?: unknown } | undefined)?.NomeUsuario;
@@ -160,7 +191,7 @@ export function createApiRouter(deps: RouterDeps): Router {
       client: queryString(req.query.client),
       from: queryString(req.query.from),
       to: queryString(req.query.to),
-    }));
+    }, { numberOnly: !canBrowseOrders(req.user!.role) }));
   });
 
   router.get('/orders/:id/items', auth, orderReader, async (req, res) => {
@@ -186,12 +217,12 @@ export function createApiRouter(deps: RouterDeps): Router {
     next();
   };
 
-  // Relatório de comissões lançadas: disponível para todos os perfis (é a única tela do perfil Consulta).
-  router.get('/reports/commissions', sameSiteOnly, auth, reportQuota, async (req, res) => {
+  // Relatório de comissões lançadas: Administrador e Consulta (é a única tela do Consulta); o Autorizador não acessa.
+  router.get('/reports/commissions', sameSiteOnly, auth, reportReader, reportQuota, async (req, res) => {
     res.json(await getCommissionReport(deps, reportFilters(req)));
   });
 
-  router.get('/reports/commissions.xlsx', sameSiteOnly, auth, reportQuota, async (req, res) => {
+  router.get('/reports/commissions.xlsx', sameSiteOnly, auth, reportReader, reportQuota, async (req, res) => {
     const report = await getCommissionReport(deps, reportFilters(req));
     if (report.limited) {
       // A planilha nunca sai incompleta: acima do limite, o usuário reduz o período ou filtra.

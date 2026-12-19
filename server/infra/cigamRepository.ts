@@ -6,7 +6,15 @@ import { withDeadlockRetry } from './retry.js';
 import type { EligibleItem, OrderItemRow } from '../domain/types.js';
 
 // Constantes internas (nunca vindas do cliente): seguro interpolar no SQL.
-const ELIGIBLE_CONTROL_SQL = `i.Controle IN (${ELIGIBLE_CONTROLS.map((c) => `N'${c}'`).join(', ')})`;
+/**
+ * Item elegível: a linha principal do item (Sequencia_dia = 0) com controle elegível.
+ * A FAITEMPE guarda linhas adicionais da mesma Sequencia (Sequencia_dia 1, 2…; chave única
+ * Cd_pedido + Sequencia + Dt_aprovacao + Sequencia_dia + Cd_unid_de_neg). Todo item tem a linha 0,
+ * e o total do pedido corresponde à soma dessas linhas; ler as demais duplicava o item na tela e
+ * fazia a confirmação recusar o item (duas linhas para uma sequência).
+ * Pendente de confirmação do suporte do ERP (2026-12-15).
+ */
+export const ELIGIBLE_ITEM_SQL = `i.Sequencia_dia = 0 AND i.Controle IN (${ELIGIBLE_CONTROLS.map((c) => `N'${c}'`).join(', ')})`;
 /** Exclui os clientes fora do SACP (Cd_cliente é char(6): compara sem os espaços). */
 /**
  * Pedido com pelo menos um item elegível: pedidos sem itens ou sem itens elegíveis ficam fora do SACP.
@@ -22,7 +30,7 @@ const ELIGIBLE_CONTROL_SQL = `i.Controle IN (${ELIGIBLE_CONTROLS.map((c) => `N'$
 const NOLOCK = 'WITH (NOLOCK)';
 const HAS_ELIGIBLE_ITEM_SQL = `EXISTS (SELECT 1 FROM FAITEMPE AS i ${NOLOCK}
           INNER JOIN ESMATERI AS m ${NOLOCK} ON i.Cd_material = m.Cd_material
-          WHERE i.Cd_pedido = p.Cd_pedido AND ${ELIGIBLE_CONTROL_SQL})`;
+          WHERE i.Cd_pedido = p.Cd_pedido AND ${ELIGIBLE_ITEM_SQL})`;
 const INCLUDED_CUSTOMER_ONLY_SQL = `RTRIM(p.Cd_cliente) NOT IN (${EXCLUDED_CUSTOMER_CODES.map((c) => `N'${c}'`).join(', ')})`;
 /** Exclui os pedidos com prefixo fora do SACP (ex.: CT). */
 const INCLUDED_ORDER_SQL = EXCLUDED_ORDER_PREFIXES.map((prefix) => `LTRIM(p.Cd_pedido) NOT LIKE N'${prefix}%'`).join(' AND ');
@@ -65,7 +73,8 @@ export function createCigamRepository(getPool: () => Promise<sql.ConnectionPool>
       const result = await pool.request()
         .input('weekStart', sql.Date, chosen ? new Date(`${chosen.from}T00:00:00Z`) : period.week_start_date)
         .input('tomorrow', sql.Date, chosen ? dayAfter(chosen.to) : period.tomorrow)
-        .input('number', sql.NVarChar(80), like(filters.number))
+        .input('number', sql.NVarChar(80), filters.exactNumber ? null : like(filters.number))
+        .input('numberExact', sql.NVarChar(80), filters.exactNumber && filters.number ? filters.number : null)
         .input('representative', sql.NVarChar(250), like(filters.representative))
         .input('client', sql.NVarChar(250), like(filters.client))
         .query(`SELECT ${limit ? `TOP (${limit + 1})` : ''}
@@ -84,6 +93,7 @@ export function createCigamRepository(getPool: () => Promise<sql.ConnectionPool>
           AND ${INCLUDED_CUSTOMER_SQL}
           AND ${HAS_ELIGIBLE_ITEM_SQL}
           AND (@number IS NULL OR RTRIM(CAST(p.Cd_pedido AS nvarchar(80))) LIKE N'%' + @number + N'%' ESCAPE N'\\')
+          AND (@numberExact IS NULL OR RTRIM(CAST(p.Cd_pedido AS nvarchar(80))) = @numberExact)
           AND (@representative IS NULL
             OR RTRIM(CAST(p.Cd_representant AS nvarchar(80))) LIKE N'%' + @representative + N'%' ESCAPE N'\\'
             OR r.Nome_completo LIKE N'%' + @representative + N'%' ESCAPE N'\\')
@@ -123,7 +133,7 @@ export function createCigamRepository(getPool: () => Promise<sql.ConnectionPool>
         INNER JOIN ESMATERI AS m ${NOLOCK} ON i.Cd_material = m.Cd_material
         WHERE p.Cd_pedido = @orderNumber
           AND ${INCLUDED_CUSTOMER_SQL}
-          AND ${ELIGIBLE_CONTROL_SQL}
+          AND ${ELIGIBLE_ITEM_SQL}
         ORDER BY i.Sequencia`);
       return result.recordset as unknown as OrderItemRow[];
     },
@@ -156,7 +166,7 @@ export function createCigamRepository(getPool: () => Promise<sql.ConnectionPool>
       WHERE p.Cd_pedido = @orderNumber
         AND i.Sequencia IN (${params.join(',')})
         AND ${INCLUDED_CUSTOMER_SQL}
-        AND ${ELIGIBLE_CONTROL_SQL}`);
+        AND ${ELIGIBLE_ITEM_SQL}`);
       return result.recordset as unknown as EligibleItem[];
     },
   };

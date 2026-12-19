@@ -4,9 +4,9 @@
 |---|---|
 | Documento | ADR-007: Substituição de autorização vigente sem histórico |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -14,8 +14,10 @@
 |---|---|
 | Identificador | ADR-007 |
 | Título | Uma autorização vigente por item; substituição com confirmação explícita e sem histórico |
-| Status | Aceita (evidenciada no código, na ERS, seções 13 e 18, e no README, regras 10 e 11) |
+| Status | Aceita, parcialmente substituída pela [ADR-015](adr-015-acompanhamento-no-cigam-com-outbox-e-link-publico.md) |
 | Data | Não registrada |
+
+> **Nota (2026-12-15):** esta decisão foi parcialmente substituída pela [ADR-015](adr-015-acompanhamento-no-cigam-com-outbox-e-link-publico.md). Com `ERP_FOLLOWUP_ENABLED=true` (desligada por padrão), cada confirmação, inclusive a substituída e o percentual anterior, fica num histórico imutável em `sacp.authorization_events`. A linha única por item em `sacp.authorizations` e a substituição com confirmação continuam como abaixo; sem a chave, continua valendo a substituição sem histórico. O texto original foi preservado; ele estava evidenciado no código, na ERS, seções 13 e 18, e no README, regras 10 e 11.
 
 ## Contexto
 

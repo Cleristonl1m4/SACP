@@ -23,6 +23,7 @@ tags:
   - name: Autorizações
   - name: Relatórios
   - name: Administração
+  - name: Link público
 security:
   - cookieAuth: []
 paths:
@@ -140,6 +141,63 @@ paths:
                 type: string
         "403": { $ref: "#/components/responses/OriginNotAllowed" }
 
+  /public/commission-view:
+    post:
+      tags: [Link público]
+      summary: Linha autorizada do link público (sem login)
+      description: >-
+        Usada pela página /comissao/ aberta a partir do acompanhamento do item no Cigam.
+        Disponível com ERP_FOLLOWUP_ENABLED=true. Token malformado, inexistente ou revogado
+        recebe o mesmo 404; com a chave desligada também. Limites por IP a cada 15 minutos:
+        30 tokens inválidos e 300 consultas no total.
+      security: []
+      operationId: publicCommissionView
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  pattern: "^[A-Za-z0-9_-]{43}$"
+      responses:
+        "200":
+          description: Linha como foi confirmada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orderNumber: { type: string }
+                  itemSequence: { type: string }
+                  orderDate: { type: string, format: date }
+                  customerCode: { type: string }
+                  customerName: { type: string }
+                  representativeCode: { type: string }
+                  representativeName: { type: string }
+                  materialCode: { type: string }
+                  specification: { type: string, nullable: true }
+                  materialDescription: { type: string }
+                  quantity: { type: number }
+                  itemTotal: { type: number }
+                  percent: { type: number }
+                  previousPercent: { type: number, nullable: true }
+                  responsibleName: { type: string }
+                  confirmedAt: { type: string, format: date-time }
+                  supersededAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: Data em que a comissão foi substituída por outra confirmação do mesmo item; null se é a vigente.
+        "404":
+          description: Link inválido ou indisponível
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /orders:
     get:
       tags: [Pedidos]
@@ -147,6 +205,8 @@ paths:
       description: |
         Sem number: período escolhido (from e to juntos, até 366 dias, até 1.000 pedidos) ou,
         sem período, a semana corrente. Com number: qualquer data, até 100 pedidos (período ignorado).
+        Perfil Autorizador (RN-028): number é obrigatório (sem ele, 400 "Informe o número do pedido."),
+        a busca é pelo número completo (igualdade, não trecho) e representative, client, from e to são ignorados.
       operationId: listOrders
       parameters:
         - name: number
@@ -309,11 +369,12 @@ paths:
   /reports/commissions:
     get:
       tags: [Relatórios]
-      summary: Relatório de comissões lançadas no período (todos os perfis)
+      summary: Relatório de comissões lançadas no período (Consulta e Administrador)
       description: |
         Itens com comissão vigente maior que 0%, filtrados pela data de lançamento (hora de Brasília).
         No máximo 5.000 linhas (limited true quando há mais). Rate limit: 60 requisições por usuário
         em 15 min, compartilhado com o XLSX. Recusa Sec-Fetch-Site cross-site.
+        O perfil Autorizador recebe 403 FORBIDDEN (RN-028).
       operationId: getCommissionReport
       parameters:
         - $ref: "#/components/parameters/SecFetchSite"
@@ -349,15 +410,22 @@ paths:
                 to: "2026-12-11"
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/SessionRequired" }
-        "403": { $ref: "#/components/responses/OriginNotAllowed" }
+        "403":
+          description: FORBIDDEN (perfil Autorizador, RN-028) ou ORIGIN_NOT_ALLOWED (Sec-Fetch-Site cross-site)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                autorizador: { value: { error: O perfil Autorizador não tem acesso ao relatório de comissões., code: FORBIDDEN } }
+                origem: { value: { error: Origem da requisição não permitida., code: ORIGIN_NOT_ALLOWED } }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
   /reports/commissions.xlsx:
     get:
       tags: [Relatórios]
-      summary: Relatório de comissões em XLSX (todos os perfis)
-      description: Acima de 5.000 linhas responde 400 (a planilha nunca sai incompleta).
+      summary: Relatório de comissões em XLSX (Consulta e Administrador)
+      description: Acima de 5.000 linhas responde 400 (a planilha nunca sai incompleta). O perfil Autorizador recebe 403 FORBIDDEN (RN-028).
       operationId: exportCommissionReport
       parameters:
         - $ref: "#/components/parameters/SecFetchSite"
@@ -379,7 +447,14 @@ paths:
                 format: binary
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/SessionRequired" }
-        "403": { $ref: "#/components/responses/OriginNotAllowed" }
+        "403":
+          description: FORBIDDEN (perfil Autorizador, RN-028) ou ORIGIN_NOT_ALLOWED (Sec-Fetch-Site cross-site)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                autorizador: { value: { error: O perfil Autorizador não tem acesso ao relatório de comissões., code: FORBIDDEN } }
+                origem: { value: { error: Origem da requisição não permitida., code: ORIGIN_NOT_ALLOWED } }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 

@@ -1,16 +1,23 @@
 import { isExcludedCustomer, isExcludedOrder } from '../domain/eligibility.js';
 import { buildReplacementConflict } from '../domain/conflict.js';
+import { publicLink } from '../domain/followup.js';
 import { isValidPercent } from '../domain/percent.js';
 import { canAuthorize } from '../domain/roles.js';
 import type { User } from '../domain/types.js';
 import { isValidLineSequence, isValidOrderNumber } from '../domain/validation.js';
 import { resolveRole } from './access.js';
 import { AppError } from './errors.js';
+import { hashLinkToken, newLinkToken } from './linkToken.js';
 import type { AuthDeps, CigamRepository, ReptecRepository } from './ports.js';
 
 export interface AuthorizeDeps extends AuthDeps {
   cigam: CigamRepository;
   reptec: ReptecRepository;
+  /**
+   * Acompanhamento no Cigam ligado (ERP_FOLLOWUP_ENABLED): cada item confirmado vai para o
+   * histórico com um link público e entra na fila de envio, na mesma transação da autorização.
+   */
+  followup?: { publicBaseUrl: string };
 }
 
 export interface AuthorizeResult {
@@ -108,15 +115,22 @@ export async function authorizeItems(
       );
     }
     for (const item of eligible) {
-      await tx.save(
-        {
-          item,
-          percent: percentBySequence.get(item.item_sequence) as number,
-          userId: user.id,
-          userName: user.name,
-        },
-        existing.has(item.item_sequence) ? 'update' : 'insert',
-      );
+      const write = {
+        item,
+        percent: percentBySequence.get(item.item_sequence) as number,
+        userId: user.id,
+        userName: user.name,
+      };
+      await tx.save(write, existing.has(item.item_sequence) ? 'update' : 'insert');
+      if (deps.followup) {
+        const token = newLinkToken();
+        await tx.recordEvent({
+          write,
+          previousPercent: existing.get(item.item_sequence) ?? null,
+          tokenHash: hashLinkToken(token),
+          link: publicLink(deps.followup.publicBaseUrl, token),
+        });
+      }
     }
     return {
       orderNumber,

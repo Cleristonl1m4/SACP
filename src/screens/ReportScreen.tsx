@@ -220,7 +220,7 @@ export default function ReportScreen() {
                         <div className="min-w-0">
                           <p className="text-sm font-bold">Pedido #{row.order_number}</p>
                           <p className="text-xs text-ink-muted">
-                            Linha {row.item_sequence} · Emissão {formatDate(row.order_date)}
+                            Item {row.item_sequence} · Emissão {formatDate(row.order_date)}
                           </p>
                         </div>
                         <Badge variant="success">{formatPercent(row.authorized_percentage)}%</Badge>

@@ -24,9 +24,22 @@ export interface AppConfig {
   trustProxy: TrustProxy;
   session: { secret: string; ttlSeconds: number; cookieSecure: boolean };
   cigam: { loginUrl?: string; timeoutMs: number };
-  databases: { reptec: DbSettings; cigam: DbSettings };
+  databases: { reptec: DbSettings; cigam: DbSettings; cigamWrite: DbSettings };
+  /** Acompanhamento no Cigam (GEACOMP) e link público da linha; desligado por padrão. */
+  erpFollowup: ErpFollowupConfig;
   /** Avisos não fatais. */
   warnings: string[];
+}
+
+export interface ErpFollowupConfig {
+  enabled: boolean;
+  /** Endereço público (externo) onde a página /comissao/ é publicada, sem barra final. */
+  publicBaseUrl?: string;
+  /** Intervalo entre lotes de envio. */
+  intervalMs: number;
+  /** Campo26 (char 1) e Campo39 (bit) da GEACOMP: a confirmar com o suporte do ERP. */
+  campo26: string;
+  campo39: boolean;
 }
 
 type Env = Record<string, string | undefined>;
@@ -71,12 +84,17 @@ function isSafeTrustProxy(value: TrustProxy): boolean {
   });
 }
 
-function dbSettings(env: Env, prefix: 'REPTEC' | 'CIGAM'): DbSettings {
+/** Banco do Cigam sem CIGAM_DB_NAME: produção usa CIGAM; homologação, testes e desenvolvimento usam CIGAM_HOMOLOG. */
+export const CIGAM_DB_PRODUCTION = 'CIGAM';
+export const CIGAM_DB_HOMOLOG = 'CIGAM_HOMOLOG';
+
+function dbSettings(env: Env, prefix: 'REPTEC' | 'CIGAM', isProduction: boolean): DbSettings {
   const get = (name: string, fallback?: string) => env[`${prefix}_DB_${name}`] || fallback;
   const reptec = prefix === 'REPTEC';
+  const cigamDefault = isProduction ? CIGAM_DB_PRODUCTION : CIGAM_DB_HOMOLOG;
   return {
     host: get('HOST', reptec ? env.DB_SERVER || env.DB_HOST || 'localhost' : env.DB_SERVER || env.DB_HOST),
-    database: get('NAME', reptec ? env.DB_DATABASE || env.DB_NAME || 'REPTEC' : 'CIGAM') as string,
+    database: get('NAME', reptec ? env.DB_DATABASE || env.DB_NAME || 'REPTEC' : cigamDefault) as string,
     user: get('USER', env.DB_USER),
     password: get('PASSWORD', env.DB_PASSWORD),
     port: Number(get('PORT', env.DB_PORT || '1433')),
@@ -87,6 +105,23 @@ function dbSettings(env: Env, prefix: 'REPTEC' | 'CIGAM'): DbSettings {
       `${prefix}_DB_TRUST_SERVER_CERTIFICATE`,
     ),
     poolMax: Number(env.DB_POOL_MAX || 10),
+  };
+}
+
+/**
+ * Conexão usada para gravar o acompanhamento na GEACOMP. Por padrão é a mesma do Cigam
+ * (CIGAM_DB_*); CIGAM_WRITE_DB_* é opcional (ex.: CIGAM_WRITE_DB_NAME para testar em homologação).
+ */
+function cigamWriteSettings(env: Env, read: DbSettings): DbSettings {
+  const get = (name: string) => env[`CIGAM_WRITE_DB_${name}`]?.trim() || undefined;
+  return {
+    ...read,
+    host: get('HOST') ?? read.host,
+    database: get('NAME') ?? read.database,
+    user: get('USER') ?? read.user,
+    password: get('PASSWORD') ?? read.password,
+    port: get('PORT') ? Number(get('PORT')) : read.port,
+    poolMax: 2,
   };
 }
 
@@ -161,7 +196,37 @@ export function loadConfig(env: Env = process.env): AppConfig {
     problems.push('TRUST_PROXY: use número de saltos (ex.: 1), loopback ou lista de sub-redes; "true" não é aceito');
   }
 
-  const databases = { reptec: dbSettings(env, 'REPTEC'), cigam: dbSettings(env, 'CIGAM') };
+  const cigamRead = dbSettings(env, 'CIGAM', isProduction);
+  const databases = { reptec: dbSettings(env, 'REPTEC', isProduction), cigam: cigamRead, cigamWrite: cigamWriteSettings(env, cigamRead) };
+  // Cigam do outro ambiente (produção em homologação, ou o inverso) só por escolha explícita, e com aviso.
+  const [wrongCigam, wrongLabel, expectedCigam] = isProduction
+    ? [CIGAM_DB_HOMOLOG, 'homologação', CIGAM_DB_PRODUCTION]
+    : [CIGAM_DB_PRODUCTION, 'produção', CIGAM_DB_HOMOLOG];
+  for (const [name, db] of [['CIGAM', databases.cigam], ['CIGAM_WRITE', databases.cigamWrite]] as const) {
+    if (db.database.trim().toUpperCase() === wrongCigam) {
+      warnings.push(`Banco ${name} aponta para ${wrongCigam} (${wrongLabel}) com NODE_ENV=${nodeEnv}; o padrão é ${expectedCigam}.`);
+    }
+  }
+
+  const followupEnabled = envBoolean(env.ERP_FOLLOWUP_ENABLED, false, 'ERP_FOLLOWUP_ENABLED');
+  const { origin: publicBaseUrl, invalid: publicBaseInvalid } = normalizeOrigin(env.PUBLIC_LINK_BASE_URL);
+  // Vazio (o dotenv apara espaços) = padrão ' '.
+  const campo26 = env.ERP_FOLLOWUP_CAMPO26 || ' ';
+  const followupInterval = Number(env.ERP_FOLLOWUP_INTERVAL_MS || 60_000);
+  // Com o acompanhamento ligado, configuração incompleta é fatal em qualquer ambiente.
+  const followupProblems: string[] = [];
+  if (followupEnabled) {
+    if (!publicBaseUrl || publicBaseInvalid) followupProblems.push('PUBLIC_LINK_BASE_URL (URL válida) com ERP_FOLLOWUP_ENABLED=true');
+    else if (isProduction && !publicBaseUrl.startsWith('https:')) followupProblems.push('PUBLIC_LINK_BASE_URL deve usar https em produção');
+    if (campo26.length !== 1) followupProblems.push('ERP_FOLLOWUP_CAMPO26 deve ter exatamente 1 caractere');
+    const writeUser = env.CIGAM_WRITE_DB_USER?.trim();
+    // Usuário próprio sem senha própria herdaria a senha da leitura: sempre um erro de configuração.
+    if (writeUser && !env.CIGAM_WRITE_DB_PASSWORD) followupProblems.push('CIGAM_WRITE_DB_PASSWORD (obrigatória com CIGAM_WRITE_DB_USER)');
+    // Sem CIGAM_WRITE_DB_USER (decisão de 2026-12-14), a gravação usa a mesma conexão do Cigam
+    // já configurada: esse usuário precisa de INSERT em dbo.GEACOMP.
+    // Produção: o limite por IP da página pública precisa do IP real do cliente (atrás do proxy).
+    if (isProduction && trustProxy === false) followupProblems.push('TRUST_PROXY (a página pública fica atrás do proxy reverso)');
+  }
   if (isProduction) {
     for (const [name, db] of Object.entries(databases)) {
       if (!db.encrypt) warnings.push(`Banco ${name.toUpperCase()} com encrypt=false em produção.`);
@@ -171,6 +236,9 @@ export function loadConfig(env: Env = process.env): AppConfig {
 
   if (problems.length) {
     throw new Error(`Configuração inválida para produção. Ajuste: ${problems.join('; ')}.`);
+  }
+  if (followupProblems.length) {
+    throw new Error(`Configuração inválida do acompanhamento no Cigam. Ajuste: ${followupProblems.join('; ')}.`);
   }
 
   const ttl = Number(env.SESSION_TTL_SECONDS || 28800);
@@ -195,6 +263,13 @@ export function loadConfig(env: Env = process.env): AppConfig {
       timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 10000,
     },
     databases,
+    erpFollowup: {
+      enabled: followupEnabled,
+      publicBaseUrl,
+      intervalMs: Number.isFinite(followupInterval) && followupInterval >= 5_000 ? followupInterval : 60_000,
+      campo26,
+      campo39: envBoolean(env.ERP_FOLLOWUP_CAMPO39, false, 'ERP_FOLLOWUP_CAMPO39'),
+    },
     warnings,
   };
 }

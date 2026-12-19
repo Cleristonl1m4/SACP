@@ -1,5 +1,6 @@
 import sql from 'mssql';
-import type { AuthorizationTx, AuthorizationWrite, CommissionReportRow, ReptecRepository } from '../application/ports.js';
+import type { AuthorizationEventWrite, AuthorizationTx, AuthorizationWrite, CommissionReportRow, ReptecRepository } from '../application/ports.js';
+import type { AuthorizationSnapshot } from '../domain/followup.js';
 import { EXCLUDED_ORDER_PREFIXES } from '../domain/eligibility.js';
 import { AppError } from '../application/errors.js';
 import type { AuthorizationRow } from '../domain/types.js';
@@ -34,6 +35,73 @@ function bindSequences(request: sql.Request, sequences: readonly string[]): stri
     request.input(`sequence${index}`, sql.NVarChar(40), sequence);
     return `@sequence${index}`;
   }).join(',');
+}
+
+/** Colunas da cópia da linha em sacp.authorization_events (prefixo `e.`). */
+export const EVENT_COLUMNS_SQL = `e.order_number, e.item_sequence, e.order_date, e.customer_code, e.customer_name,
+  e.representative_code, e.representative_name, e.material_code, e.specification, e.material_description,
+  e.quantity, e.item_total, e.authorized_percentage, e.previous_percentage, e.responsible_user_id,
+  e.responsible_name, e.confirmed_at`;
+
+/** Linha de sacp.authorization_events (EVENT_COLUMNS_SQL) para a cópia da linha confirmada. */
+export function toSnapshot(row: Record<string, unknown>): AuthorizationSnapshot {
+  const decimal = (value: unknown) => Number(value);
+  return {
+    orderNumber: String(row.order_number),
+    itemSequence: String(row.item_sequence),
+    orderDate: row.order_date as Date,
+    customerCode: String(row.customer_code),
+    customerName: String(row.customer_name),
+    representativeCode: String(row.representative_code),
+    representativeName: String(row.representative_name),
+    materialCode: String(row.material_code),
+    specification: row.specification === null || row.specification === undefined ? null : String(row.specification),
+    materialDescription: String(row.material_description),
+    quantity: decimal(row.quantity),
+    itemTotal: decimal(row.item_total),
+    percent: decimal(row.authorized_percentage),
+    previousPercent: row.previous_percentage === null || row.previous_percentage === undefined ? null : decimal(row.previous_percentage),
+    responsibleUserId: String(row.responsible_user_id),
+    responsibleName: String(row.responsible_name),
+    confirmedAt: row.confirmed_at as Date,
+  };
+}
+
+async function insertEvent(transaction: sql.Transaction, { write, previousPercent, tokenHash, link }: AuthorizationEventWrite) {
+  const { item } = write;
+  await transaction.request()
+    .input('orderNumber', sql.NVarChar(80), item.order_number)
+    .input('sequence', sql.NVarChar(40), item.item_sequence)
+    .input('orderDate', sql.Date, item.order_date)
+    .input('customerCode', sql.NVarChar(80), item.customer_code)
+    .input('customerName', sql.NVarChar(250), item.customer_name)
+    .input('representativeCode', sql.NVarChar(80), item.representative_code)
+    .input('representativeName', sql.NVarChar(250), item.representative_name)
+    .input('materialCode', sql.NVarChar(80), item.material_code)
+    .input('specification', sql.NVarChar(80), item.specification)
+    .input('materialDescription', sql.NVarChar(500), item.material_description)
+    .input('quantity', sql.Decimal(18, 4), item.quantity)
+    .input('itemTotal', sql.Decimal(18, 2), item.item_total)
+    .input('percent', sql.Decimal(5, 2), write.percent)
+    .input('previousPercent', sql.Decimal(5, 2), previousPercent)
+    .input('userId', sql.NVarChar(100), write.userId)
+    .input('userName', sql.NVarChar(200), write.userName)
+    .input('tokenHash', sql.VarBinary(32), tokenHash)
+    .input('link', sql.NVarChar(400), link)
+    .query(`DECLARE @event TABLE (id uniqueidentifier);
+      INSERT INTO sacp.authorization_events (
+        order_number, item_sequence, order_date, customer_code, customer_name,
+        representative_code, representative_name, material_code, specification,
+        material_description, quantity, item_total, authorized_percentage,
+        previous_percentage, responsible_user_id, responsible_name, link_token_hash
+      ) OUTPUT inserted.id INTO @event
+      VALUES (
+        @orderNumber, @sequence, @orderDate, @customerCode, @customerName,
+        @representativeCode, @representativeName, @materialCode, @specification,
+        @materialDescription, @quantity, @itemTotal, @percent,
+        @previousPercent, @userId, @userName, @tokenHash
+      );
+      INSERT INTO sacp.erp_followups (event_id, link) SELECT id, @link FROM @event;`);
 }
 
 function createTx(transaction: sql.Transaction): AuthorizationTx {
@@ -104,6 +172,10 @@ function createTx(transaction: sql.Transaction): AuthorizationTx {
         )`);
       }
     },
+
+    recordEvent(event) {
+      return insertEvent(transaction, event);
+    },
   };
 }
 
@@ -136,6 +208,19 @@ export function createReptecRepository(getPool: () => Promise<sql.ConnectionPool
         // A mensagem do driver pode trazer host/porta: só a causa (name:code) vai para o log.
         throw Object.assign(new AppError('UNAVAILABLE', REPORT_UNAVAILABLE_MESSAGE), { cause: error });
       }
+    },
+
+    async findPublicView(tokenHash) {
+      const result = await (await getPool()).request()
+        .input('tokenHash', sql.VarBinary(32), tokenHash)
+        .query(`SELECT ${EVENT_COLUMNS_SQL},
+          (SELECT MIN(n.confirmed_at) FROM sacp.authorization_events AS n
+            WHERE n.order_number = e.order_number AND n.item_sequence = e.item_sequence
+              AND n.confirmed_at > e.confirmed_at) AS superseded_at
+        FROM sacp.authorization_events AS e
+        WHERE e.link_token_hash = @tokenHash AND e.link_revoked_at IS NULL`);
+      const row = result.recordset[0] as Record<string, unknown> | undefined;
+      return row ? { snapshot: toSnapshot(row), supersededAt: (row.superseded_at as Date | null) ?? null } : null;
     },
 
     async transaction(work) {

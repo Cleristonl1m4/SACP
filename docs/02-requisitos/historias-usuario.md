@@ -4,9 +4,9 @@
 |---|---|
 | Documento | Histórias de usuário e casos de uso |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -18,15 +18,16 @@
 - [4. Perfil Consulta](#4-perfil-consulta)
 - [5. Perfil Autorizador](#5-perfil-autorizador)
 - [6. Perfil Administrador](#6-perfil-administrador)
-- [7. Casos de uso](#7-casos-de-uso)
-- [8. Correspondência com os casos de uso da ERS](#8-correspondência-com-os-casos-de-uso-da-ers)
+- [7. Leitor do acompanhamento no Cigam (sem login)](#7-leitor-do-acompanhamento-no-cigam-sem-login)
+- [8. Casos de uso](#8-casos-de-uso)
+- [9. Correspondência com os casos de uso da ERS](#9-correspondência-com-os-casos-de-uso-da-ers)
 
 ## 1. Objetivo e convenções
 
 Histórias de usuário (HU) no formato "Como / Quero / Para", com critérios de aceitação em Gherkin (Dado que / Quando / Então), e casos de uso (UC) resumidos que referenciam os requisitos funcionais (RF) de [requisitos-funcionais.md](requisitos-funcionais.md) e as regras de negócio (RN) de [regras-negocio.md](regras-negocio.md).
 
 - **Origem:** "ERS" quando a necessidade consta da ERS (Especificação de Requisitos de Software) v1.0 ([ers-v1.md](ers-v1.md)); "Inferida" quando a história foi reconstruída a partir do código, sem registro de negócio que a origine. Em ambos os casos, o comportamento descrito é o implementado.
-- **Status:** todas as histórias estão implementadas; a aceitação formal pelo negócio é **Pendente de validação**.
+- **Status:** todas as histórias estão implementadas; a aceitação formal pelo negócio é **Pendente de validação**. HU-AUT-07 e HU-PUB-01 dependem da chave `ERP_FOLLOWUP_ENABLED`, desligada por padrão, e a gravação real no Cigam ainda não foi conferida.
 - Dados de exemplo são fictícios (pedido `123456`, cliente "Cliente Exemplo Ltda", login `USUARIO.EXEMPLO`).
 
 ## 2. Perfis e papéis de negócio
@@ -34,7 +35,7 @@ Histórias de usuário (HU) no formato "Como / Quero / Para", com critérios de 
 | Perfil no SACP | Papel de negócio (ERS) | O que faz |
 |---|---|---|
 | Consulta | Equipe de apuração | Consulta e exporta o relatório de comissões |
-| Autorizador | Gestor comercial | Pesquisa pedidos e registra a comissão acordada por item; também consulta o relatório |
+| Autorizador | Gestor comercial | Busca o pedido pelo número completo e registra a comissão acordada por item; não acessa o relatório |
 | Administrador | Gestor comercial ou TI (Pendente de validação) | Tudo do Autorizador e gestão de usuários do SACP |
 
 Fonte dos perfis: [regras-negocio.md](regras-negocio.md), RN-014. A associação entre papéis de negócio e perfis é Inferida da ERS §3 e Pendente de validação.
@@ -117,7 +118,7 @@ Cenário: perfil alterado durante a sessão
 
 ### HU-CON-01 — Consultar comissões lançadas
 
-- **Como** integrante da equipe de apuração (perfil Consulta), **quero** ver os itens com comissão lançada num período, **para** apurar as comissões dos representantes.
+- **Como** integrante da equipe de apuração (perfil Consulta; o Administrador também acessa, o Autorizador não), **quero** ver os itens com comissão lançada num período, **para** apurar as comissões dos representantes.
 - **Origem:** ERS (UC006, etapa 2 — antecipada na implementação). **RF:** RF-012. **RN:** RN-017, RN-023.
 
 ```gherkin
@@ -171,12 +172,34 @@ Cenário: relatório limitado
 
 ### HU-AUT-01 — Pesquisar pedidos
 
-- **Como** gestor comercial (Autorizador), **quero** encontrar pedidos da semana, de um período ou por número, representante e cliente, **para** chegar rápido ao pedido negociado.
-- **Origem:** ERS (UC002, RF006) ampliada no código (período e filtros — Inferida). **RF:** RF-004. **RN:** RN-001, RN-002, RN-004, RN-005, RN-006.
+- **Como** gestor comercial, **quero** encontrar o pedido negociado, **para** chegar rápido a ele. O Administrador encontra pedidos da semana, de um período ou por número, representante e cliente; o Autorizador só pelo número completo do pedido (RN-028).
+- **Origem:** ERS (UC002, RF006) ampliada no código (período e filtros — Inferida). **RF:** RF-004. **RN:** RN-001, RN-002, RN-004, RN-005, RN-006, RN-028.
 
 ```gherkin
-Cenário: lista inicial da semana
+Cenário: Autorizador não vê a lista da semana
   Dado que o usuário é Autorizador
+  Quando abre "Pesquisa de Pedidos"
+  Então não vê nenhum pedido listado
+  E vê só o campo "Pedido", sem "Período", "Representante" e "Cliente"
+
+Cenário: Autorizador busca sem número
+  Dado que o usuário é Autorizador
+  Quando aciona "Buscar" com o campo "Pedido" vazio
+  Então vê "Informe o número do pedido."
+
+Cenário: Autorizador digita só parte do número
+  Dado que o usuário é Autorizador
+  Quando informa "3" em "Pedido" e aciona "Buscar"
+  Então só aparece o pedido cujo número é exatamente "3", se existir
+  E não aparecem outros pedidos que contenham "3"
+
+Cenário: Autorizador não acessa o relatório
+  Dado que o usuário é Autorizador
+  Então não vê a seção "Relatório"
+  E a API do relatório responde 403
+
+Cenário: lista inicial da semana
+  Dado que o usuário é Administrador
   Quando abre "Pesquisa de Pedidos"
   Então vê os pedidos com itens elegíveis de segunda-feira até hoje
   E as datas "De" e "Até" mostram o período aplicado
@@ -222,6 +245,12 @@ Cenário: pedido sem itens elegíveis
   Dado que o pedido não tem itens elegíveis
   Quando abre o detalhe
   Então vê "Sem itens elegíveis"
+
+Cenário: item com mais de uma linha na FAITEMPE
+  Dado que a linha 2 do pedido 123456 tem duas linhas no Cigam (Sequencia_dia 0 e 1)
+  Quando abre o pedido
+  Então a linha 2 aparece uma única vez
+  E pode ser confirmada sem o erro "Um ou mais itens não existem ou não estão elegíveis no CIGAM."
 ```
 
 ### HU-AUT-03 — Informar percentuais por item
@@ -270,18 +299,24 @@ Cenário: aplicar aos selecionados
 - **Origem:** ERS (§13, "Autorizações repetidas — Resolvida"). **RF:** RF-010. **RN:** RN-012.
 
 ```gherkin
-Cenário: aviso de substituição
+Cenário: aviso de substituição antes da senha
   Dado que a linha 2 do pedido 123456 já tem 1,00% registrado
-  Quando confirma 1,50% para a linha 2 com a senha correta
-  Então nada é gravado
-  E o modal passa a "Confirmar substituição" mostrando "Atual: 1,00%" e "Novo: 1,50%"
+  Quando informa 1,50% para a linha 2 e aciona "Autorizar comissões"
+  Então o modal "Confirmar substituição" mostra o aviso, "Atual: 1,00%" e "Novo: 1,50%", sem pedir senha
+  E nada é gravado até a confirmação
 
-Cenário: substituição confirmada
-  Dado que o modal "Confirmar substituição" está aberto
-  Quando digita a senha novamente e aciona "Substituir autorização"
+Cenário: substituição confirmada com uma única senha
+  Dado que o modal "Confirmar substituição" mostra o aviso
+  Quando aciona "Continuar", digita a senha uma vez e aciona "Substituir autorização"
   Então a linha 2 passa a 1,50%
   E vê "0 autorização(ões) criada(s) e 1 substituída(s) no REPTEC."
-  E o valor anterior não é mantido
+  E, com a chave ERP_FOLLOWUP_ENABLED desligada, o valor anterior não é mantido
+
+Cenário: substituição com o acompanhamento ligado
+  Dado que a chave ERP_FOLLOWUP_ENABLED está ligada
+  Quando a substituição de 1,00% para 1,50% é confirmada
+  Então o histórico guarda a nova confirmação com o percentual anterior 1,00%
+  E o acompanhamento no Cigam traz "SACP - Comissão alterada de 1,00% para 1,50%"
 ```
 
 ### HU-AUT-06 — Confirmar a autorização com a senha do Cigam
@@ -312,6 +347,30 @@ Cenário: item deixou de ser elegível
   Quando o usuário confirma
   Então vê "Um ou mais itens não existem ou não estão elegíveis no CIGAM."
   E nenhum item é gravado
+```
+
+### HU-AUT-07 — Ver a comissão registrada no acompanhamento do pedido no Cigam
+
+- **Como** gestor comercial, **quero** que cada comissão confirmada apareça no acompanhamento do item no Cigam, **para** que a equipe de apuração a encontre no ERP sem consultar outro sistema.
+- **Origem:** ERS (RF033 e campo "Acompanhamento", §10). **RF:** RF-009, RF-018. **RN:** RN-012, RN-016.
+
+```gherkin
+Cenário: acompanhamento gravado
+  Dado que a chave ERP_FOLLOWUP_ENABLED está ligada
+  Quando o usuário confirma 2,50% para a linha 2 do pedido 123456
+  Então a autorização, o evento do histórico e a pendência de envio são gravados na mesma transação
+  E o acompanhamento do item aparece no Cigam com o assunto "SACP - Comissão 2,50% autorizada" e o link da comissão
+
+Cenário: Cigam indisponível no envio
+  Dado que a chave está ligada e o Cigam está fora do ar
+  Quando o usuário confirma a comissão
+  Então a comissão é gravada no REPTEC normalmente
+  E o envio ao Cigam é repetido mais tarde, até 20 tentativas
+
+Cenário: chave desligada
+  Dado que a chave ERP_FOLLOWUP_ENABLED está desligada
+  Quando o usuário confirma a comissão
+  Então nada é gravado no histórico nem enviado ao Cigam
 ```
 
 ## 6. Perfil Administrador
@@ -387,7 +446,40 @@ Cenário: sem mudança
   Então "Salvar alterações" fica desabilitado
 ```
 
-## 7. Casos de uso
+## 7. Leitor do acompanhamento no Cigam (sem login)
+
+Quem abre o link a partir do acompanhamento no Cigam não precisa de perfil no SACP. A decisão do negócio (2026-12-14) é que essa pessoa já passou pelo controle de acesso do Cigam.
+
+### HU-PUB-01 — Abrir os detalhes da comissão pelo link do acompanhamento
+
+- **Como** usuário do Cigam que lê o acompanhamento do pedido, **quero** abrir o link e ver os detalhes da comissão autorizada, **para** conferir o item sem entrar no SACP.
+- **Origem:** Inferida (decisão do negócio de 2026-12-14; não consta da ERS). **RF:** RF-019. **RN:** RN-012, RN-023.
+
+```gherkin
+Cenário: link válido
+  Dado que a chave ERP_FOLLOWUP_ENABLED está ligada
+  E a linha 2 do pedido 123456 foi confirmada com 2,50%
+  Quando o leitor abre o link do acompanhamento
+  Então vê só essa linha: "Pedido #123456", cliente "Cliente Exemplo Ltda", representante, item, quantidade, total do item, 2,50% e "Lançada por ... em ..."
+
+Cenário: comissão substituída depois
+  Dado que a comissão da linha 2 foi alterada depois do link
+  Quando o leitor abre o link antigo
+  Então vê o aviso "Comissão substituída" com a data da alteração
+  E o card continua com a comissão daquela vez
+
+Cenário: link inválido ou revogado
+  Dado que o link foi revogado, está incompleto ou não existe
+  Quando o leitor o abre
+  Então vê "Link inválido ou indisponível"
+
+Cenário: muitas consultas
+  Dado que o mesmo endereço IP passou do limite de consultas em 15 minutos
+  Quando abre o link
+  Então vê "Muitas consultas em pouco tempo. Aguarde alguns minutos e tente novamente."
+```
+
+## 8. Casos de uso
 
 | ID | Caso de uso | Ator principal | Pré-condição | Resultado | RF |
 |---|---|---|---|---|---|
@@ -400,6 +492,7 @@ Cenário: sem mudança
 | UC-07 | Exportar relatório | Todos os perfis | UC-06 sem limite excedido | Arquivo XLSX | RF-013 |
 | UC-08 | Gerenciar usuários | Administrador | UC-01; administrador ativo de nível máximo | Usuário cadastrado ou alterado, com histórico | RF-014, RF-015, RF-016 |
 | UC-09 | Verificar saúde da API | TI (sem sessão) | — | Estado do REPTEC e do CIGAM | RF-017 |
+| UC-10 | Ver a comissão pelo link público | Leitor do acompanhamento no Cigam (sem login) | `ERP_FOLLOWUP_ENABLED=true`; item confirmado (UC-05) | Linha autorizada daquele link | RF-019 |
 
 ### UC-05 — Autorizar comissões (resumo)
 
@@ -414,7 +507,7 @@ Cenário: sem mudança
   6. A tela informa criados e substituídos e recarrega os itens.
 - **Fluxos alternativos:** 4a. Cancelar: nada é gravado. 5a. Item já autorizado: aviso de substituição e nova confirmação com senha (RF-010).
 - **Exceções:** percentual inválido; senha inválida; identidade divergente; perfil rebaixado ou acesso revogado; item inelegível; limite de tentativas; Cigam ou banco indisponível (mensagens em [requisitos-funcionais.md](requisitos-funcionais.md)).
-- **Pós-condição:** autorizações vigentes disponíveis no detalhe do pedido e no relatório (se > 0%).
+- **Pós-condição:** autorizações vigentes disponíveis no detalhe do pedido e no relatório (se > 0%). Com `ERP_FOLLOWUP_ENABLED=true`, também o evento no histórico e o acompanhamento do item no Cigam, gravado depois pelo worker (RF-018).
 - **Fluxo detalhado:** [../03-processos-design/processos.md](../03-processos-design/processos.md).
 
 ### UC-08 — Gerenciar usuários (resumo)
@@ -424,7 +517,7 @@ Cenário: sem mudança
 - **Alternativos:** homônimo (confirmar pessoa); desativação ou redução de perfil (confirmação adicional).
 - **Exceções:** regras da procedure (RN-018), Cigam indisponível, cadastro indisponível.
 
-## 8. Correspondência com os casos de uso da ERS
+## 9. Correspondência com os casos de uso da ERS
 
 | UC da ERS | Descrição na ERS | UC atual | Situação |
 |---|---|---|---|
@@ -437,3 +530,4 @@ Cenário: sem mudança
 | UC007 | Consultar faturamento e liquidação | — | Planejado (etapa 3) |
 | — | Gerenciar usuários | UC-08 | Implementado, sem correspondência na ERS |
 | — | Verificar saúde da API | UC-09 | Implementado, sem correspondência na ERS |
+| — | Ver a comissão pelo link público | UC-10 | Implementado, desligado por padrão; sem correspondência na ERS (o acompanhamento no ERP é o RF033 da ERS) |

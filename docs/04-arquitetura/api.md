@@ -4,9 +4,9 @@
 |---|---|
 | Documento | API do SACP |
 | Projeto | SACP — Sistema de Autorização de Comissões por Pedido |
-| Versão | 1.0 |
+| Versão | 1.1 |
 | Status | Rascunho para validação |
-| Última revisão | 2026-12-11 |
+| Última revisão | 2026-12-15 |
 | Responsável | Pendente de validação |
 | Classificação | Interno |
 
@@ -57,7 +57,7 @@ Contrato HTTP da API (Application Programming Interface) do SACP, extraído de `
 | Perfil (cadastro) | Papel na API | Pode |
 |---|---|---|
 | Consulta | `consulta` | Relatório de comissões e XLSX; `GET /api/auth/me` |
-| Autorizador | `autorizador` | Pesquisa de pedidos, itens, autorização e relatório |
+| Autorizador | `autorizador` | Busca de pedido pelo número completo, itens e autorização; sem relatório |
 | Administrador | `administrador` | Tudo do Autorizador + `/api/admin/*` |
 
 Evidência: `server/domain/roles.ts` (`canAuthorize`), `server/http/middlewares.ts` (`orderReader`, `authorizer`, `adminOnly`). Regras: RN-013 e RN-014 em [regras-negocio.md](../02-requisitos/regras-negocio.md).
@@ -74,14 +74,15 @@ Evidência: `server/domain/roles.ts` (`canAuthorize`), `server/http/middlewares.
 | Método | Rota | Autenticação | Perfil | Origem | Rate limit |
 |---|---|---|---|---|---|
 | GET | `/api/health` | Não | Público | — | Não |
+| POST | `/api/public/commission-view` | Não (token do link) | Público | — | Sim (uso, por IP) |
 | POST | `/api/auth/login` | Não | Usuário Cigam com cadastro liberado no SACP | `Origin` | Sim (falhas) |
 | GET | `/api/auth/me` | Cookie | Todos | — | Não |
 | POST | `/api/auth/logout` | Opcional | Todos | `Origin` | Não |
 | GET | `/api/orders` | Cookie | Autorizador, Administrador | — | Não |
 | GET | `/api/orders/{id}/items` | Cookie | Autorizador, Administrador | — | Não |
 | POST | `/api/authorizations` | Cookie + senha Cigam | Autorizador, Administrador | `Origin` | Sim (falhas) |
-| GET | `/api/reports/commissions` | Cookie | Todos | `Sec-Fetch-Site` | Sim (uso) |
-| GET | `/api/reports/commissions.xlsx` | Cookie | Todos | `Sec-Fetch-Site` | Sim (uso, compartilhado) |
+| GET | `/api/reports/commissions` | Cookie | Consulta, Administrador | `Sec-Fetch-Site` | Sim (uso) |
+| GET | `/api/reports/commissions.xlsx` | Cookie | Consulta, Administrador | `Sec-Fetch-Site` | Sim (uso, compartilhado) |
 | GET | `/api/admin/users` | Cookie | Administrador | — | Não |
 | GET | `/api/admin/profiles` | Cookie | Administrador | — | Não |
 | GET | `/api/admin/people` | Cookie | Administrador | — | Sim (uso) |
@@ -111,6 +112,8 @@ Todos os limitadores usam janela deslizante de 15 minutos, ficam em memória **p
 | `reports` | 60 | `id` do usuário | Toda requisição | Relatório JSON e XLSX (cota compartilhada) |
 | `adminPeople` | 60 | Login do administrador | Toda requisição | `GET /api/admin/people` |
 | `adminCigamUsers` | 60 | Login do administrador | Toda requisição | `GET /api/admin/cigam-users` |
+| `publicLinks` | 300 | IP | Toda requisição | `POST /api/public/commission-view` |
+| `publicLinkFailures` | 30 | IP | Só token inválido, inexistente ou revogado (404) | `POST /api/public/commission-view` |
 
 Nos limitadores de falha, a tentativa é **reservada antes** da chamada externa e devolvida se o resultado não for uma falha contabilizada (`withReservation`). Isso impede que requisições paralelas ultrapassem o limite. O IP vem de `req.ip`, que depende de `TRUST_PROXY`. O IPv6 é agrupado por /64.
 
@@ -250,6 +253,33 @@ Erros: 401 `SESSION_REQUIRED` (com `reason`, quando aplicável) e 503 `SERVICE_U
 
 Resposta 204 sem corpo. Erro: 403 `ORIGIN_NOT_ALLOWED`.
 
+### 6.5 `POST /api/public/commission-view`
+
+| Campo | Valor |
+|---|---|
+| Descrição | Linha autorizada do link público do acompanhamento no Cigam, **sem login** |
+| Autenticação | Nenhuma: o token do link (43 caracteres base64url) vai no corpo, `{"token":"…"}` |
+| Disponível | Com `ERP_FOLLOWUP_ENABLED=true` e a migração 004 aplicada |
+| Rate limit | Por IP a cada 15 minutos: 30 tokens inválidos (`publicLinkFailures`) e 300 consultas no total (`publicLinks`) |
+| Chave desligada | `ERP_FOLLOWUP_ENABLED=false`: mesmo 404, sem consultar o banco |
+| Cabeçalhos | `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` |
+| Log | `public_link.not_found` e `public_link.rate_limited`, com IP e sem o token |
+
+Resposta 200:
+
+```json
+{
+  "orderNumber": "123456", "itemSequence": "2", "orderDate": "2026-12-10",
+  "customerCode": "000024", "customerName": "…", "representativeCode": "…", "representativeName": "…",
+  "materialCode": "000123", "specification": null, "materialDescription": "…",
+  "quantity": 1, "itemTotal": 1234.56, "percent": 2.5, "previousPercent": 1.5,
+  "responsibleName": "…", "confirmedAt": "2026-12-14T15:18:12.000Z",
+  "supersededAt": null
+}
+```
+
+Erros: 404 `NOT_FOUND` "Link inválido ou indisponível." para token malformado, inexistente ou revogado (mesma resposta nos três casos); 429 `RATE_LIMITED`. Detalhes: [acompanhamento-cigam.md](acompanhamento-cigam.md).
+
 ## 7. Pedidos e itens
 
 ### 7.1 `GET /api/orders`
@@ -257,8 +287,8 @@ Resposta 204 sem corpo. Erro: 403 `ORIGIN_NOT_ALLOWED`.
 | Campo | Valor |
 |---|---|
 | Descrição | Pesquisa de pedidos com ao menos um item elegível |
-| Perfil | Autorizador, Administrador (`orderReader`). Consulta recebe 403 `FORBIDDEN`. |
-| Requisitos e regras | RF-004; RN-001, RN-002, RN-003, RN-004, RN-005, RN-006 |
+| Perfil | Autorizador, Administrador (`orderReader`). Consulta recebe 403 `FORBIDDEN`. O Autorizador só busca pelo número completo (igualdade, não trecho): sem `number` recebe 400 `VALIDATION_ERROR` "Informe o número do pedido.", e `representative`, `client`, `from` e `to` são ignorados (`canBrowseOrders`). |
+| Requisitos e regras | RF-004; RN-001, RN-002, RN-003, RN-004, RN-005, RN-006, RN-028 |
 | Dependências | CIGAM: `FAPEDIDO`, `GEEMPRES`, `FAITEMPE`, `ESMATERI` (com `NOLOCK` e retentativa em deadlock) |
 | Efeitos colaterais | Nenhum |
 
@@ -440,7 +470,7 @@ O frontend repete a requisição com `confirmReplacement: true` e uma nova senha
 | Campo | Valor |
 |---|---|
 | Descrição | Itens com comissão vigente maior que 0% lançada no período |
-| Perfil | Todos (é a única tela do perfil Consulta) |
+| Perfil | Consulta e Administrador (`reportReader`; é a única tela do Consulta). O Autorizador recebe 403 `FORBIDDEN` "O perfil Autorizador não tem acesso ao relatório de comissões." (RN-028); vale também para o `.xlsx`. |
 | Requisitos e regras | RF-012; RN-006, RN-017 |
 | Dependências | REPTEC (`sacp.authorizations`), sem acesso ao CIGAM |
 | Rate limit | `reports`: 60 requisições por usuário a cada 15 min, compartilhadas com o XLSX |
